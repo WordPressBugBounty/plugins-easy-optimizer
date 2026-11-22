@@ -38,6 +38,8 @@ class EasyOpt_Settings_Registry {
         $int_bool = array( 'sanitize' => 'absint', 'type' => 'int' );
         $str_text = array( 'sanitize' => 'sanitize_text_field', 'type' => 'string' );
         $str_area = array( 'sanitize' => 'sanitize_textarea_field', 'type' => 'string' );
+        // (2.8.2) Exclude URLs lists: as above, but %XX survives the save.
+        $str_urls = array( 'sanitize' => array( __CLASS__, 'sanitize_url_lines' ), 'type' => 'string' );
 
         // Build the schema. Format below mirrors the old register_setting()
         // calls one-for-one so audit is straightforward.
@@ -56,7 +58,7 @@ class EasyOpt_Settings_Registry {
         $s['easyopt_cache_gzip']               = array( 'default' => 1 ) + $int_bool;
         // (2.5.5) Automatic preconnect / dns-prefetch for cross-origin assets.
         $s['easyopt_preconnect']               = array( 'default' => 1 ) + $int_bool;
-        $s['easyopt_cache_exclude_urls']       = array( 'default' => '' ) + $str_area;
+        $s['easyopt_cache_exclude_urls']       = array( 'default' => '' ) + $str_urls;
         $s['easyopt_cache_exclude_cookies']    = array( 'default' => '' ) + $str_area;
         $s['easyopt_cache_strip_query_params'] = array( 'default' => '' ) + $str_area;
         // (2.6.1) Counterpart to the above: names whose VALUE gets its own
@@ -169,7 +171,7 @@ class EasyOpt_Settings_Registry {
         $s['easyopt_delay_js']                = array( 'default' => 0 ) + $int_bool;
         $s['easyopt_delay_js_method']         = array( 'default' => 'delay', 'sanitize' => array( __CLASS__, 'sanitize_delay_js_method' ), 'type' => 'enum' );
         $s['easyopt_delay_js_exclude']        = array( 'default' => '' ) + $str_area;
-        $s['easyopt_delay_js_exclude_urls']   = array( 'default' => '' ) + $str_area;
+        $s['easyopt_delay_js_exclude_urls']   = array( 'default' => '' ) + $str_urls;
         $s['easyopt_delay_js_exclude_jquery'] = array( 'default' => 1 ) + $int_bool;
         $s['easyopt_delay_js_include_inline'] = array( 'default' => '' ) + $str_area;
         // (2.8.0) Ticked one-click exclusion ids, one per line. Empty by
@@ -205,7 +207,7 @@ class EasyOpt_Settings_Registry {
         // folded into Used CSS whole, without selector filtering — see
         // EasyOpt_Unused_CSS::get_passthrough_stylesheets() for why.
         $s['easyopt_unused_css_passthrough_stylesheets'] = array( 'default' => '' ) + $str_area;
-        $s['easyopt_unused_css_exclude_urls']         = array( 'default' => '' ) + $str_area;
+        $s['easyopt_unused_css_exclude_urls']         = array( 'default' => '' ) + $str_urls;
         $s['easyopt_unused_css_include_inline']       = array( 'default' => '' ) + $str_area;
 
         // ── Lazy Load ────────────────────────────────────────────────────
@@ -230,7 +232,7 @@ class EasyOpt_Settings_Registry {
         $s['easyopt_preload_fonts']     = array( 'default' => 0 ) + $int_bool;
         $s['easyopt_lazyload_fonts']    = array( 'default' => 0 ) + $int_bool;
         $s['easyopt_fonts_exclude']     = array( 'default' => '' ) + $str_area;
-        $s['easyopt_fonts_exclude_urls'] = array( 'default' => '' ) + $str_area;
+        $s['easyopt_fonts_exclude_urls'] = array( 'default' => '' ) + $str_urls;
 
         // ── Image CDN ────────────────────────────────────────────────────
         $s['easyopt_img_opt']            = array( 'default' => 0 ) + $int_bool;
@@ -295,7 +297,7 @@ class EasyOpt_Settings_Registry {
         // from storage by easyopt_maybe_install() rather than left behind as
         // settings the UI cannot show and the code never reads.
         $s['easyopt_instant_preload']                   = array( 'default' => 0 ) + $int_bool;
-        $s['easyopt_instant_preload_exclude_urls']      = array( 'default' => '' ) + $str_area;
+        $s['easyopt_instant_preload_exclude_urls']      = array( 'default' => '' ) + $str_urls;
         $s['easyopt_instant_preload_exclude_selectors'] = array( 'default' => '' ) + $str_area;
         // (2.6.7) Prerender defaults OFF. A prerender is a complete page load
         // — scripts, subresources, paint — and measurement showed it never
@@ -307,7 +309,7 @@ class EasyOpt_Settings_Registry {
 
         // ── LCP Preload ──────────────────────────────────────────────────
         $s['easyopt_lcp_preload']      = array( 'default' => 1 ) + $int_bool;
-        $s['easyopt_lcp_exclude_urls'] = array( 'default' => '' ) + $str_area;
+        $s['easyopt_lcp_exclude_urls'] = array( 'default' => '' ) + $str_urls;
 
         // ── Accessibility ────────────────────────────────────────────────
         foreach ( array(
@@ -483,6 +485,19 @@ class EasyOpt_Settings_Registry {
         // as a sibling variant without changing the upload. WebP is universally
         // supported, so it stays.
         return 'webp' === $v ? 'webp' : '';
+    }
+
+    /**
+     * (2.8.2) sanitize_textarea_field() for a list of addresses.
+     *
+     * The plain function deletes every percent-encoded byte, so an entry such
+     * as /caf%C3%A9/ was stored as /caf/ and excluded a different page, or
+     * none. The %XX sequences are set aside and put back.
+     */
+    public static function sanitize_url_lines( $v ) {
+        $v = is_string( $v ) ? $v : '';
+        $v = preg_replace( '/%(?=[0-9a-fA-F]{2})/', '__EOPCT__', $v );
+        return str_replace( '__EOPCT__', '%', sanitize_textarea_field( (string) $v ) );
     }
 
     public static function sanitize_cache_mode( $v ) {

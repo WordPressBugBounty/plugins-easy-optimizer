@@ -67,11 +67,15 @@ class EasyOpt_HTML_Mask {
         // but this file is where protected regions are DECLARED — a pass
         // added later would reasonably assume JSON-LD is masked here.
         // Matched first so their contents cannot be re-scanned below.
-        '#<script\b[^>]*\btype\s*=\s*["\'](?:application/(?:ld\+)?json|importmap|speculationrules|text/template)["\'][^>]*>.*?</script\s*>#is',
+        // (2.8.2) The quotes are optional: `<script type=application/ld+json>`.
+        '#<script\b[^>]*(?<![\w-])type\s*=\s*["\']?(?:application/(?:ld\+)?json|importmap|speculationrules|text/template)(?=[\s"\'>])[^>]*>.*?</script\s*>#is',
         // Conditional comments before plain comments (the plain pattern would
         // otherwise terminate at the first `-->` inside an `<!--[if]>` block).
         '#<!--\[if\b.*?<!\[endif\]-->#is',
         '#<!--(?!\[if).*?-->#s',
+        // (2.8.2) <template> content is inert until a script clones it; a
+        // script rewritten in there never runs once cloned.
+        '#<template\b[^>]*>.*?</template\s*>#is',
         '#<textarea\b[^>]*>.*?</textarea\s*>#is',
         '#<pre\b[^>]*>.*?</pre\s*>#is',
         '#<xmp\b[^>]*>.*?</xmp\s*>#is',
@@ -96,7 +100,7 @@ class EasyOpt_HTML_Mask {
         }
 
         // Fast bail: nothing protected present → skip the callback passes.
-        if ( ! preg_match( '#<(?:textarea|pre|xmp|noscript|svg|code)\b|<!--|<script\b[^>]*\btype\s*=\s*["\'](?:application/(?:ld\+)?json|importmap|speculationrules|text/template)["\']#i', $html ) ) {
+        if ( ! preg_match( '#<(?:template|textarea|pre|xmp|noscript|svg|code)\b|<!--|<script\b[^>]*(?<![\w-])type\s*=\s*["\']?(?:application/(?:ld\+)?json|importmap|speculationrules|text/template)#i', $html ) ) {
             return $html;
         }
 

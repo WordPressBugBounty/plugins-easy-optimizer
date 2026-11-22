@@ -73,6 +73,11 @@ class EasyOpt_Unused_CSS {
      *  successful build and used to prioritise the beacon-class cap. */
     private static $css_class_universe = null;
 
+    /** @var array|null (2.8.2) Same, for ids in id selectors. Together they let
+     *  the shared-type "new selector" check ignore page tokens no stylesheet
+     *  can match (postid-123, post-123, menu-item-55 …). */
+    private static $css_id_universe = null;
+
     /* ───────────────────────────────────────────────
      *  Bootstrap – ALWAYS runs (admin + frontend)
      * ─────────────────────────────────────────────── */
@@ -133,6 +138,12 @@ class EasyOpt_Unused_CSS {
         }
 
         if ( ! self::is_valid_buffer( $html ) ) {
+            return $html;
+        }
+
+        // (2.8.2) Already processed: a second pass added a second Used CSS
+        // block and a second loader.
+        if ( false !== strpos( $html, 'id="easyopt-used-css"' ) ) {
             return $html;
         }
 
@@ -218,9 +229,15 @@ class EasyOpt_Unused_CSS {
         // We validate `rel="stylesheet"` and other attributes in the loop.
         // This catches Google Fonts (`/css2?...`), Adobe Fonts and any other
         // stylesheet whose URL doesn't end in a literal `.css` segment.
-        if ( ! preg_match_all( '#<link\b([^>]*?)\/?>#i', $html_clean, $links, PREG_SET_ORDER ) ) {
+        // (2.8.2) Not the ones inside <noscript>: delayed, that fallback
+        // (themes and font loaders print one) never loaded.
+        $html_links = false === stripos( $html_clean, '<noscript' )
+            ? $html_clean
+            : (string) preg_replace( '#<noscript\b[^>]*>.*?</noscript\s*>#is', '', $html_clean );
+        if ( ! preg_match_all( '#<link\b([^>]*?)\/?>#i', $html_links, $links, PREG_SET_ORDER ) ) {
             return $html;
         }
+        unset( $html_links );
 
         $excluded_stylesheets   = self::get_excluded_stylesheets();
         $passthrough_stylesheets = self::get_passthrough_stylesheets();
@@ -310,8 +327,13 @@ class EasyOpt_Unused_CSS {
         // Only when Cache Preload is on: without it nothing would drain the
         // queue, and the page would never get its Used CSS at all. Preload
         // renders themselves must always build inline — they are the worker.
+        // (2.8.2) The 404 and search templates always go to the worker when
+        // there is one: a scanner walking random addresses should not make a
+        // visitor's request pay for a three-second build.
+        $easyopt_bare = preg_replace( '/-mobile$/', '', (string) self::$page_context );
         if ( ! $used_css_exists
-            && self::should_defer_generation() ) {
+            && ( self::should_defer_generation()
+                || ( in_array( $easyopt_bare, array( '404', 'search' ), true ) && self::rebuild_in_worker() ) ) ) {
 
             $deferred_url = class_exists( 'EasyOpt_Cache' ) && method_exists( 'EasyOpt_Cache', 'current_request_url' )
                 ? EasyOpt_Cache::current_request_url()
@@ -343,6 +365,7 @@ class EasyOpt_Unused_CSS {
             // has a rule, so it is evicted first under cap pressure). An empty
             // array (not null) turns on collection in is_selector_used().
             self::$css_class_universe = array();
+            self::$css_id_universe    = array();
 
             // (2.5.2) Shared-type builds also union in (a) every selector
             // previously accumulated in the per-type sidecar and (b) this
@@ -454,6 +477,17 @@ class EasyOpt_Unused_CSS {
                 }
             }
 
+            // (2.8.2) "Remove" deleted a stylesheet even when it could not be
+            // read, so none of its rules were in the Used CSS and the page
+            // lost that CSS entirely. An unread sheet now stays as it is.
+            if ( 'remove' === $behaviour ) {
+                $easyopt_local = self::get_local_path( $href_decoded );
+                if ( ! ( $easyopt_local && file_exists( $easyopt_local ) )
+                    && '' === self::fetch_external_css( $href_decoded ) ) {
+                    continue;
+                }
+            }
+
             // Defer behaviour application — collect the tag now, mutate the
             // HTML only AFTER we've confirmed valid used CSS exists (C-1).
             $behaviour_targets[] = $full_tag;
@@ -500,6 +534,10 @@ class EasyOpt_Unused_CSS {
                 return $html;
             }
 
+            // (2.8.2) What was there before, to tell a real change from a
+            // rebuild that wrote the same bytes.
+            $easyopt_prev_hash = is_file( $used_css_path ) ? (string) @md5_file( $used_css_path ) : '';
+
             if ( self::write_file( $used_css_path, $used_css_string ) ) {
                 // (2.6.0) A server-level cache (GoDaddy Varnish, Kinsta,
                 // LiteSpeed, …) may already hold the version of this URL that
@@ -516,7 +554,12 @@ class EasyOpt_Unused_CSS {
                 $easyopt_built_url = class_exists( 'EasyOpt_Cache' )
                     ? EasyOpt_Cache::current_request_url()
                     : '';
-                if ( '' !== $easyopt_built_url ) {
+                // (2.8.2) Only when the CSS changed, and never for a 404 or a
+                // search: each signal is a blocking Cloudflare API call, and a
+                // crawler could fire one per address.
+                if ( '' !== $easyopt_built_url
+                    && md5( $used_css_string ) !== $easyopt_prev_hash
+                    && ! in_array( $easyopt_bare, array( '404', 'search' ), true ) ) {
                     /**
                      * Invalidate one URL in caches ABOVE us (host, CDN) without
                      * touching our own cache state or its counters.
@@ -539,14 +582,15 @@ class EasyOpt_Unused_CSS {
                 // cache-hit diff compares against everything seen so far —
                 // including this request's regex scan, which guarantees the
                 // same page can never re-trigger a rebuild (no loops).
-                if ( self::sidecar_applicable() ) {
-                    self::save_selector_sidecar();
-                }
-
                 // (2.6.4) Persist the CSS class universe for this type (union
                 // across builds → a growing superset), so the async beacon
                 // endpoint can tell real classes from junk when it caps.
+                // (2.8.2) Saved first: the sidecar below is trimmed against it.
                 self::save_class_universe();
+
+                if ( self::sidecar_applicable() ) {
+                    self::save_selector_sidecar();
+                }
 
                 // (2.8.0) Record the stylesheets this file was built from. A
                 // per-page context keeps only the current set; a shared type
@@ -614,13 +658,20 @@ class EasyOpt_Unused_CSS {
             // Spliced by offset, not preg_replace: CSS may contain `$1` or `\1`.
             if ( preg_match( '/<head\b[^>]*>/i', $html, $hm, PREG_OFFSET_CAPTURE ) ) {
                 $at   = $hm[0][1] + strlen( $hm[0][0] );
-                $html = substr( $html, 0, $at ) . $output . substr( $html, $at );
+                // (2.8.2) substr_replace: one copy of the page, not three.
+                $html = substr_replace( $html, $output, $at, 0 );
             }
         }
 
         // ── Step 5: Delayed-style loader script before </body> ──
-        if ( 'delayed' === $behaviour && $used_css_exists ) {
-            $html = str_replace( '</body>', self::delayed_styles_loader() . '</body>', $html );
+        // (2.8.2) Any letter case (`</BODY>`), and skipped when a loader is
+        // already there.
+        if ( 'delayed' === $behaviour && $used_css_exists
+            && false === strpos( $html, 'id="easyopt-delayed-styles-js"' ) ) {
+            $easyopt_body = strripos( $html, '</body>' );
+            if ( false !== $easyopt_body ) {
+                $html = substr_replace( $html, self::delayed_styles_loader(), $easyopt_body, 0 );
+            }
         }
 
         return $html;
@@ -1133,6 +1184,37 @@ class EasyOpt_Unused_CSS {
         return array_fill_keys( $data['classes'], 1 );
     }
 
+    /** (2.8.2) Ids of the per-type universe as a SET. Empty when none stored. */
+    private static function load_id_universe( $type ) {
+        $u = self::load_selector_universe( $type );
+        return $u['ids'];
+    }
+
+    /**
+     * (2.8.2) Classes and ids any parsed stylesheet of this type can match.
+     * 'known' is false until a 2.8.2 build has written the file, so callers
+     * fall back to the old behaviour once and never loop.
+     *
+     * @return array{known:bool,classes:array,ids:array}
+     */
+    private static function load_selector_universe( $type ) {
+        $out  = array( 'known' => false, 'classes' => array(), 'ids' => array() );
+        $file = self::class_universe_path( $type );
+        if ( '' === $file || ! is_file( $file ) ) {
+            return $out;
+        }
+        $data = json_decode( (string) @file_get_contents( $file ), true );
+        if ( ! is_array( $data ) || empty( $data['classes'] ) || ! is_array( $data['classes'] ) ) {
+            return $out;
+        }
+        $out['classes'] = array_fill_keys( $data['classes'], 1 );
+        if ( isset( $data['ids'] ) && is_array( $data['ids'] ) ) {
+            $out['known'] = true;
+            $out['ids']   = array_fill_keys( $data['ids'], 1 );
+        }
+        return $out;
+    }
+
     /**
      * Persist this build's collected class universe, unioned with what earlier
      * builds of the same type saw (a growing superset, so a conditionally-loaded
@@ -1164,9 +1246,18 @@ class EasyOpt_Unused_CSS {
             $set = array_slice( $set, 0, $max, true );
         }
 
+        // (2.8.2) Ids from id selectors, same union rule. The key is always
+        // written, so its absence marks a file from before 2.8.2.
+        $ids = is_array( self::$css_id_universe ) ? self::$css_id_universe : array();
+        $ids = $ids + self::load_id_universe( $type );
+        if ( count( $ids ) > $max ) {
+            $ids = array_slice( $ids, 0, $max, true );
+        }
+
         $payload = wp_json_encode( array(
             'v'       => time(),
             'classes' => array_keys( $set ),
+            'ids'     => array_map( 'strval', array_keys( $ids ) ),
         ) );
         if ( false !== $payload ) {
             @file_put_contents( $file, $payload, LOCK_EX );
@@ -1376,10 +1467,34 @@ class EasyOpt_Unused_CSS {
         return $scan;
     }
 
-    /** True when the scan contains any class/id/tag the sidecar hasn't seen. */
+    /**
+     * True when the scan contains a class/id/tag the sidecar hasn't seen AND a
+     * stylesheet could match it.
+     *
+     * (2.8.2) WordPress prints per-object tokens on every page (postid-123 on
+     * <body>, post-123 on <article>, menu-item-55 …). Each one is "new", so
+     * every first visit to a post rebuilt the shared file, about 4 s of CPU to
+     * write the same bytes. A token no parsed stylesheet has a selector for
+     * cannot change the result, so it no longer counts. Until a 2.8.2 build
+     * has stored the universe the old rule applies, once.
+     */
     private static function scan_has_new( $scan, $side ) {
+        $universe = null;
         foreach ( array( 'classes', 'ids', 'tags' ) as $k ) {
-            if ( ! empty( $scan[ $k ] ) && array_diff_key( $scan[ $k ], $side[ $k ] ) ) {
+            if ( empty( $scan[ $k ] ) ) {
+                continue;
+            }
+            $new = array_diff_key( $scan[ $k ], $side[ $k ] );
+            if ( empty( $new ) ) {
+                continue;
+            }
+            if ( 'tags' === $k ) {
+                return true;
+            }
+            if ( null === $universe ) {
+                $universe = self::load_selector_universe( self::base_type_of( self::$page_context ) );
+            }
+            if ( ! $universe['known'] || array_intersect_key( $new, $universe[ $k ] ) ) {
                 return true;
             }
         }
@@ -1397,10 +1512,24 @@ class EasyOpt_Unused_CSS {
 
     /** Persist the post-union $active_selectors as the type's new history. */
     private static function save_selector_sidecar() {
+        // (2.8.2) Per-object tokens (a trailing number, no selector anywhere)
+        // are left out: they never match a rule and added two entries per post.
+        $universe = self::load_selector_universe( self::base_type_of( self::$page_context ) );
+        $trim     = function ( $set, $known ) use ( $universe ) {
+            if ( ! $universe['known'] || ! is_array( $set ) ) {
+                return is_array( $set ) ? $set : array();
+            }
+            foreach ( $set as $token => $one ) {
+                if ( ! isset( $known[ $token ] ) && preg_match( '/\d$/', (string) $token ) ) {
+                    unset( $set[ $token ] );
+                }
+            }
+            return $set;
+        };
         $payload = wp_json_encode(
             array(
-                'classes' => isset( self::$active_selectors['classes'] ) ? self::$active_selectors['classes'] : array(),
-                'ids'     => isset( self::$active_selectors['ids'] ) ? self::$active_selectors['ids'] : array(),
+                'classes' => $trim( isset( self::$active_selectors['classes'] ) ? self::$active_selectors['classes'] : array(), $universe['classes'] ),
+                'ids'     => $trim( isset( self::$active_selectors['ids'] ) ? self::$active_selectors['ids'] : array(), $universe['ids'] ),
                 'tags'    => isset( self::$active_selectors['tags'] ) ? self::$active_selectors['tags'] : array(),
                 'time'    => time(),
             )
@@ -1581,6 +1710,11 @@ class EasyOpt_Unused_CSS {
      * Note the precedence: get_excluded_stylesheets() is checked first, so a
      * pattern listed in BOTH lists is excluded and never reaches here.
      */
+    /** (2.8.2) Keep-whole patterns, for Minify CSS to leave those files alone. */
+    public static function passthrough_patterns() {
+        return (array) self::get_passthrough_stylesheets();
+    }
+
     private static function get_passthrough_stylesheets() {
 
         $defaults = array(
@@ -1629,7 +1763,7 @@ class EasyOpt_Unused_CSS {
             return false;
         }
 
-        $current = home_url( isset( $_SERVER['REQUEST_URI'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '' );
+        $current = home_url( isset( $_SERVER['REQUEST_URI'] ) ? esc_url_raw( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '' ); // (2.8.2) keeps %XX
         $lines   = array_filter( array_map( 'trim', explode( "\n", $excludes ) ) );
 
         foreach ( $lines as $pattern ) {
@@ -1920,6 +2054,11 @@ class EasyOpt_Unused_CSS {
         if ( null !== self::$css_class_universe && ! empty( $selector['classes'] ) ) {
             foreach ( (array) $selector['classes'] as $easyopt_cu ) {
                 self::$css_class_universe[ $easyopt_cu ] = 1;
+            }
+        }
+        if ( null !== self::$css_id_universe && ! empty( $selector['ids'] ) ) {
+            foreach ( (array) $selector['ids'] as $easyopt_iu ) {
+                self::$css_id_universe[ $easyopt_iu ] = 1;
             }
         }
 
@@ -2432,7 +2571,7 @@ class EasyOpt_Unused_CSS {
             return false;
         }
 
-        $current = home_url( isset( $_SERVER['REQUEST_URI'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '' );
+        $current = home_url( isset( $_SERVER['REQUEST_URI'] ) ? esc_url_raw( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '' ); // (2.8.2) keeps %XX
         foreach ( array( '.xml', '.txt' ) as $ext ) {
             if ( stripos( $current, $ext ) !== false ) {
                 return false;
@@ -2459,7 +2598,8 @@ class EasyOpt_Unused_CSS {
 
         foreach ( $matches as $match ) {
             if ( ! empty( $match[1] ) ) {
-                $atts[ $match[1] ] = isset( $match[2] ) ? $match[2] : '';
+                // (2.8.2) Lower-cased: <LINK REL="STYLESHEET" HREF=…> is valid.
+                $atts[ strtolower( $match[1] ) ] = isset( $match[2] ) ? $match[2] : '';
             }
         }
 

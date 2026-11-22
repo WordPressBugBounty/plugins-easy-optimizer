@@ -54,6 +54,10 @@ class EasyOpt_Compat_WooCommerce {
 
         // REST inventory sync.
         add_action( 'woocommerce_rest_insert_product_object', array( __CLASS__, 'on_rest_product_update' ) );
+
+        // ── 4. Scheduled sale start / end (2.8.2) ──
+        add_action( 'wc_after_products_starting_sales', array( __CLASS__, 'on_scheduled_sales' ) );
+        add_action( 'wc_after_products_ending_sales',   array( __CLASS__, 'on_scheduled_sales' ) );
     }
 
     /* ─────────────────────────────────────────────
@@ -154,6 +158,27 @@ class EasyOpt_Compat_WooCommerce {
         self::purge_product_pages( $product );
     }
 
+    /**
+     * (2.8.2) A scheduled sale started or ended.
+     *
+     * WooCommerce's daily sale job changes only the price fields, and its
+     * data store then skips wp_update_post(), so save_post never fires and
+     * the cached pages kept the old price until someone cleared the cache.
+     *
+     * @param int[] $product_ids Products and variations whose sale changed.
+     */
+    public static function on_scheduled_sales( $product_ids ) {
+        if ( ! function_exists( 'wc_get_product' ) ) {
+            return;
+        }
+        foreach ( array_unique( array_map( 'intval', (array) $product_ids ) ) as $id ) {
+            $product = $id > 0 ? wc_get_product( $id ) : null;
+            if ( $product ) {
+                self::purge_product_pages( $product );
+            }
+        }
+    }
+
     /* ─────────────────────────────────────────────
      *  Shared purge helper
      * ───────────────────────────────────────────── */
@@ -185,6 +210,11 @@ class EasyOpt_Compat_WooCommerce {
         }
 
         if ( ! class_exists( 'EasyOpt_Cache' ) ) {
+            return;
+        }
+        // (2.8.2) Nothing to purge with the page cache off; this used to run
+        // 13 queries on every stock change regardless.
+        if ( method_exists( 'EasyOpt_Cache', 'is_enabled' ) && ! EasyOpt_Cache::is_enabled() ) {
             return;
         }
 

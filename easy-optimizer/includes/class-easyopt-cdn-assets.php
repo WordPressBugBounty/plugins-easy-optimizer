@@ -259,6 +259,10 @@ class EasyOpt_CDN_Assets {
             $base = untrailingslashit( (string) EasyOpt_CDN_Cloud::endpoint() ) . '/' . EasyOpt_CDN_Cloud::account() . '/s/';
             $map  = 'h.slice(B.length).replace(/\?fx=[^#]*$/,"").replace(/%3F/gi,"?").replace(/%25/g,"%")';
         }
+        // (2.8.2) Already there (a second pass over the same page).
+        if ( false !== strpos( $html, 'id="easyopt-cdn-fallback"' ) ) {
+            return $html;
+        }
         $js = '(function(){var B=' . wp_json_encode( $base ) . ',O=' . wp_json_encode( self::site_origin() ) . ';'
             . 'document.addEventListener("error",function(e){var t=e.target,n=t&&t.tagName,h,s,i,a;'
             . 'if(n!=="LINK"&&n!=="SCRIPT"||t.__eo)return;'

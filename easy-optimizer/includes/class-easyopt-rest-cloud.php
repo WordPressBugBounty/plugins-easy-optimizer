@@ -1135,6 +1135,25 @@ class EasyOpt_REST_Cloud {
 		// full save-coordinator pass — about twenty per connect. A single
 		// update_many() hands the coordinator the same set of changes once, so
 		// it clears generated CSS / LCP rows exactly as before.
+		// (2.8.2) Remember what each of these was, once, so Disconnect (or a
+		// revoked licence) can put them back. A reconnect keeps the first
+		// record: by then the "current" values are our own.
+		if ( ! is_array( get_option( EasyOpt_CDN_Cloud::FORCED_OPTION ) ) ) {
+			$now  = EasyOpt_Config::get_all();
+			$snap = array();
+			foreach ( $force as $fk => $fv ) {
+				if ( isset( $now[ $fk ] ) && (string) $now[ $fk ] !== (string) $fv ) {
+					$snap[ $fk ] = array( 'was' => $now[ $fk ], 'set' => $fv );
+				}
+			}
+			update_option( EasyOpt_CDN_Cloud::FORCED_OPTION, $snap, false );
+		}
+		// (2.8.2) Note the PageSpeed score on record and test again in 30
+		// minutes, so the Cloud tab can show before and after.
+		if ( ! EasyOpt_CDN_Cloud::is_connected() && class_exists( '\\EasyOpt\\Psi\\Client' ) ) {
+			\EasyOpt\Psi\Client::on_cloud_connected();
+		}
+
 		EasyOpt_Config::update_many( $save + $force );
 		delete_transient( 'easyopt_cloud_maint' );
 
@@ -1216,6 +1235,10 @@ class EasyOpt_REST_Cloud {
 			'images_live' => is_array( $map['urls'] ) ? count( $map['urls'] ) : 0,
 			'analysis'    => get_option( 'easyopt_cloud_analysis' ) ?: null,
 			'trial_pending' => self::trial_pending(),
+			// (2.8.2) Settings Cloud switched on that are still on, and the
+			// PageSpeed score before and after connecting.
+			'forced'      => EasyOpt_CDN_Cloud::forced_settings(),
+			'scores'      => class_exists( '\\EasyOpt\\Psi\\Client' ) ? \EasyOpt\Psi\Client::cloud_scores() : null,
 		) );
 	}
 

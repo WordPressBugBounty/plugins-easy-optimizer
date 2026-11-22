@@ -172,7 +172,10 @@ class EasyOpt_Minify {
                     continue;
                 }
 
-                $href = self::attr( $tag, 'href' );
+                // (2.8.2) $raw is the attribute as printed (`&#038;` and all):
+                // that is the text to replace in the page. $href is decoded.
+                $raw  = self::attr_raw( $tag, 'href' );
+                $href = html_entity_decode( $raw, ENT_QUOTES );
                 if ( '' === $href ) {
                     continue;
                 }
@@ -204,7 +207,7 @@ class EasyOpt_Minify {
                 // cache-busting version. Re-minifying yields little and would
                 // create an ugly doubly-hashed filename.
                 if ( preg_match( '/\.min\.css(?:$|[?#])/i', $href ) || self::looks_hashed( $file ) ) {
-                    $html = str_replace( $href, self::versioned( $href, $hash ), $html );
+                    $html = str_replace( $raw, self::printed( self::versioned( $href, $hash ), $raw, $href ), $html );
                     continue;
                 }
 
@@ -247,11 +250,11 @@ class EasyOpt_Minify {
                 $min_size  = (int) filesize( $min_path );
                 $saved     = $orig_size - $min_size;
                 if ( $saved < 256 || ( $orig_size > 0 && ( $saved / $orig_size ) < 0.05 ) ) {
-                    $html = str_replace( $href, self::versioned( $href, $hash ), $html );
+                    $html = str_replace( $raw, self::printed( self::versioned( $href, $hash ), $raw, $href ), $html );
                     continue;
                 }
 
-                $html = str_replace( $href, $min_url, $html );
+                $html = str_replace( $raw, $min_url, $html );
             }
         } catch ( \Throwable $e ) {
             return $html;
@@ -269,11 +272,15 @@ class EasyOpt_Minify {
             return $html;
         }
 
-        if ( ! preg_match_all( '#<script\b[^>]*\bsrc\s*=\s*["\'][^"\']+["\'][^>]*>\s*</script>#i', $html, $matches ) ) {
+        // (2.8.2) src may be unquoted.
+        if ( ! preg_match_all( '#<script\b[^>]*(?<![\w-])src\s*=\s*(?:["\'][^"\']+["\']|[^\s"\'>]+)[^>]*>\s*</script>#i', $html, $matches ) ) {
             return $html;
         }
 
         $excludes = self::js_excludes();
+        // (2.8.2) Files Defer JS must leave alone are matched by their address;
+        // renamed here, Defer no longer recognised them.
+        $defer_keep = class_exists( 'EasyOpt_Defer_JS' ) && EasyOpt_Config::js_defer_on() ? EasyOpt_Defer_JS::builtin_regex() : '';
 
         try {
             foreach ( $matches[0] as $tag ) {
@@ -286,8 +293,12 @@ class EasyOpt_Minify {
                     continue;
                 }
 
-                $src = self::attr( $tag, 'src' );
+                $raw = self::attr_raw( $tag, 'src' );
+                $src = html_entity_decode( $raw, ENT_QUOTES );
                 if ( '' === $src ) {
+                    continue;
+                }
+                if ( '' !== $defer_keep && preg_match( $defer_keep, $src ) ) {
                     continue;
                 }
 
@@ -309,7 +320,7 @@ class EasyOpt_Minify {
 
                 // Already minified, OR already a content-hashed asset — version only.
                 if ( preg_match( '/\.min\.js(?:$|[?#])/i', $src ) || self::looks_hashed( $file ) ) {
-                    $html = str_replace( $src, self::versioned( $src, $hash ), $html );
+                    $html = str_replace( $raw, self::printed( self::versioned( $src, $hash ), $raw, $src ), $html );
                     continue;
                 }
 
@@ -337,11 +348,11 @@ class EasyOpt_Minify {
                 $min_size  = (int) filesize( $min_path );
                 $saved     = $orig_size - $min_size;
                 if ( $saved < 256 || ( $orig_size > 0 && ( $saved / $orig_size ) < 0.05 ) ) {
-                    $html = str_replace( $src, self::versioned( $src, $hash ), $html );
+                    $html = str_replace( $raw, self::printed( self::versioned( $src, $hash ), $raw, $src ), $html );
                     continue;
                 }
 
-                $html = str_replace( $src, $min_url, $html );
+                $html = str_replace( $raw, $min_url, $html );
             }
         } catch ( \Throwable $e ) {
             return $html;
@@ -360,6 +371,14 @@ class EasyOpt_Minify {
         $user = (string) EasyOpt_Config::get( 'unused_css_exclude_stylesheets', '' );
         if ( '' !== $user ) {
             $list = array_filter( array_map( 'trim', preg_split( '/\r\n|\r|\n/', $user ) ) );
+        }
+        // (2.8.2) Keep Whole Stylesheets (and the built-in Elementor and Divi
+        // per-page files) are recognised by their address. Minify runs first
+        // and renamed them, so Used CSS then pruned a sheet it was told to
+        // keep whole. They are left unminified instead.
+        if ( (int) EasyOpt_Config::get( 'unused_css', 0 ) && class_exists( 'EasyOpt_Unused_CSS' )
+            && method_exists( 'EasyOpt_Unused_CSS', 'passthrough_patterns' ) ) {
+            $list = array_merge( $list, (array) EasyOpt_Unused_CSS::passthrough_patterns() );
         }
         return apply_filters( 'easyopt_minify_css_excludes', $list );
     }
@@ -381,12 +400,18 @@ class EasyOpt_Minify {
         if ( '' !== $user ) {
             $list = array_merge( $list, array_filter( array_map( 'trim', preg_split( '/\r\n|\r|\n/', $user ) ) ) );
         }
+        // (2.8.2) One-click exclusions name a script by its path. Renamed
+        // here, a ticked script without a WordPress handle was delayed again.
+        $oneclick = (string) EasyOpt_Config::get( 'delay_js_oneclick', '' );
+        if ( '' !== trim( $oneclick ) && class_exists( 'EasyOpt_Delay_Oneclick' ) ) {
+            $list = array_merge( $list, EasyOpt_Delay_Oneclick::patterns( $oneclick ) );
+        }
         return apply_filters( 'easyopt_minify_js_excludes', $list );
     }
 
     private static function matches_any( $haystack, $needles ) {
         foreach ( (array) $needles as $n ) {
-            if ( '' !== $n && false !== stripos( $haystack, $n ) ) {
+            if ( '' !== $n && EasyOpt_Config::text_matches( $haystack, $n ) ) {
                 return true;
             }
         }
@@ -411,10 +436,20 @@ class EasyOpt_Minify {
 
     /** Read an attribute value (decoded for &amp; etc.). */
     private static function attr( $tag, $name ) {
-        if ( preg_match( '/\b' . preg_quote( $name, '/' ) . '\s*=\s*["\']([^"\']+)["\']/i', $tag, $m ) ) {
-            return html_entity_decode( $m[1], ENT_QUOTES );
+        return html_entity_decode( self::attr_raw( $tag, $name ), ENT_QUOTES );
+    }
+
+    /** (2.8.2) An attribute value exactly as printed; quoted or not. */
+    private static function attr_raw( $tag, $name ) {
+        if ( preg_match( '/(?<![\w-])' . preg_quote( $name, '/' ) . '\s*=\s*(?:["\']([^"\']+)["\']|([^\s"\'>]+))/i', $tag, $m ) ) {
+            return isset( $m[2] ) && '' !== $m[2] ? $m[2] : $m[1];
         }
         return '';
+    }
+
+    /** (2.8.2) Encode a new URL the way the one it replaces was printed. */
+    private static function printed( $new, $raw, $decoded ) {
+        return $raw === $decoded ? $new : str_replace( '&', '&#038;', $new );
     }
 
     /**
@@ -440,27 +475,25 @@ class EasyOpt_Minify {
         }
         $clean = strtok( $url, '?#' );
 
-        if ( 0 === strpos( $clean, '//' ) ) {
-            $clean = ( is_ssl() ? 'https:' : 'http:' ) . $clean;
-        }
+        // (2.8.2) The scheme is ignored: an https:// link on a site whose
+        // address is saved as http:// (or the reverse) is still this site.
+        $clean = preg_replace( '#^https?:(?=//)#i', '', $clean );
 
         // Root-relative path.
         if ( 0 === strpos( $clean, '/' ) && 0 !== strpos( $clean, '//' ) ) {
             return self::root_dir() . ltrim( $clean, '/' );
         }
 
-        $locals = array(
-            trailingslashit( home_url() ),
-            trailingslashit( site_url() ),
-        );
-        $locals[] = preg_replace( '#^https?:#', '', trailingslashit( home_url() ) );
-        $locals[] = preg_replace( '#^https?:#', '', trailingslashit( site_url() ) );
-
-        $relative = str_ireplace( $locals, '', $clean );
-        if ( preg_match( '#^https?://#i', $relative ) ) {
+        if ( 0 === strpos( $clean, '//' ) ) {
+            foreach ( array( home_url(), site_url() ) as $base ) {
+                $base = preg_replace( '#^https?:#i', '', trailingslashit( $base ) );
+                if ( 0 === stripos( $clean, $base ) ) {
+                    return self::root_dir() . ltrim( substr( $clean, strlen( $base ) ), '/' );
+                }
+            }
             return false; // genuinely remote
         }
-        return self::root_dir() . ltrim( $relative, '/' );
+        return self::root_dir() . ltrim( $clean, '/' );
     }
 
     /** Web root directory (where root-relative URLs resolve from). */

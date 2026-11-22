@@ -1214,6 +1214,13 @@ class EasyOpt_LCP {
             return $req_cache[ $url_hash ];
         }
 
+        // (2.8.2) Not for a 404 or a search: those addresses are unbounded,
+        // and each one cost a query plus a transient row that nothing reads.
+        if ( ( function_exists( 'is_404' ) && is_404() ) || ( function_exists( 'is_search' ) && is_search() ) ) {
+            $req_cache[ $url_hash ] = array();
+            return array();
+        }
+
         $cache_key = 'easyopt_lcp_rows_' . $url_hash;
         $cached    = get_transient( $cache_key );
         if ( false !== $cached && is_array( $cached ) ) {
@@ -1493,7 +1500,7 @@ class EasyOpt_LCP {
             return false;
         }
 
-        $current = home_url( isset( $_SERVER['REQUEST_URI'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '' );
+        $current = home_url( isset( $_SERVER['REQUEST_URI'] ) ? esc_url_raw( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '' ); // (2.8.2) keeps %XX
         $lines   = array_filter( array_map( 'trim', explode( "\n", $excludes ) ) );
 
         foreach ( $lines as $pattern ) {

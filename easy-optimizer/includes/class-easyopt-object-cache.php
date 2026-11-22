@@ -359,7 +359,16 @@ class EasyOpt_Object_Cache_Manager {
             }
         } else {
             // Foreign provider or not active — read-only probe for the figures.
-            $probe = self::probe();
+            // (2.8.2) A failed probe is remembered for three minutes: with no
+            // Redis there, each status call waited over a second for the
+            // connection to time out. "Test connection" always probes afresh.
+            $probe = get_transient( 'easyopt_oc_probe_miss' );
+            if ( ! is_array( $probe ) || ! isset( $probe['connected'], $probe['error'] ) ) {
+                $probe = self::probe();
+                if ( ! $probe['connected'] ) {
+                    set_transient( 'easyopt_oc_probe_miss', $probe, 3 * MINUTE_IN_SECONDS );
+                }
+            }
             $status['connected']     = $probe['connected'];
             $status['redis_version'] = $probe['redis_version'];
             $status['memory_used']   = $probe['memory_used'];
@@ -708,6 +717,7 @@ class EasyOpt_Object_Cache_Manager {
      * structured result the REST layer hands straight to the UI.
      */
     public static function test_connection( array $override = array() ) {
+        delete_transient( 'easyopt_oc_probe_miss' );
         $probe = self::probe( $override );
         if ( $probe['connected'] ) {
             return array(

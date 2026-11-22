@@ -34,6 +34,10 @@ class EasyOpt_Save_Coordinator {
      */
     private static $html_affecting = array(
         'easyopt_cache',
+        // (2.8.2) Cloud going inactive (trial ended, allowance used) or active
+        // again (upgrade) changes every address in the page. Cached pages used
+        // to keep the old ones for as long as the cache lived.
+        'easyopt_cloud_active',
         // (2.5.7) Gzip now gates cache-file GENERATION, so flipping it must
         // wipe the tree — otherwise the serve paths keep finding (and, before
         // the toggle was honoured on serve, preferring) _gzip files that

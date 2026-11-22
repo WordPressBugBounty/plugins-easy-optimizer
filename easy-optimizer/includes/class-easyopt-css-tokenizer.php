@@ -1067,11 +1067,33 @@ class EasyOpt_CSS_Tokenizer {
             $rest .= substr( $css, $at, $b[0] - $at ) . ' ';
             $at    = $b[1];
         }
-        $rest .= substr( $css, $at ) . ' ' . $context;
-        if ( ! preg_match_all( '/-?[A-Za-z_][\w-]*/', $rest, $ids ) ) {
-            return $css;
+        // (2.8.2) The page is NOT tokenised. Collecting every identifier of a
+        // 10 MB page built an array of millions of strings and ran a 128 MB
+        // site out of memory. Each animation name is looked up in the page
+        // instead: a few substring searches, no extra memory.
+        $rest .= substr( $css, $at );
+        $used  = preg_match_all( '/-?[A-Za-z_][\w-]*/', $rest, $ids ) ? array_flip( $ids[0] ) : array();
+        $rest  = null;
+        $ids   = null;
+        if ( '' !== (string) $context ) {
+            foreach ( $blocks as $b ) {
+                $name = (string) $b[2];
+                if ( '' === $name || isset( $used[ $name ] ) ) {
+                    continue;
+                }
+                $len = strlen( $name );
+                $pos = 0;
+                while ( false !== ( $pos = strpos( $context, $name, $pos ) ) ) {
+                    $before = $pos > 0 ? $context[ $pos - 1 ] : ' ';
+                    $after  = isset( $context[ $pos + $len ] ) ? $context[ $pos + $len ] : ' ';
+                    if ( ! preg_match( '/[\w-]/', $before ) && ! preg_match( '/[\w-]/', $after ) ) {
+                        $used[ $name ] = 1;
+                        break;
+                    }
+                    $pos += $len;
+                }
+            }
         }
-        $used = array_flip( $ids[0] );
 
         $out = '';
         $at  = 0;

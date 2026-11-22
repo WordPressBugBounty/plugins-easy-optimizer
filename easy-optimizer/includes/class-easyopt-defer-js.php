@@ -141,11 +141,12 @@ class EasyOpt_Defer_JS {
         }
 
         $excludes = self::get_excludes();
-        $builtin  = '#(' . str_replace( '#', '\#', implode( '|', self::EXTERNAL_EXCLUSIONS ) ) . ')#i';
+        $builtin  = self::builtin_regex();
         // Once jQuery is kept out of Defer, inline code has nothing to wait for.
         $wrap = ! in_array( 'jquery', $excludes, true )
             && 1 !== preg_match( '/jquery(?:.*)?\.js/i', implode( '|', $excludes ) );
 
+        $easyopt_original = $html;
         $mask = class_exists( 'EasyOpt_HTML_Mask' ) ? new EasyOpt_HTML_Mask() : null;
         if ( $mask ) {
             $html = $mask->mask( $html );
@@ -159,11 +160,25 @@ class EasyOpt_Defer_JS {
             $html
         );
 
+        // (2.8.2) See EasyOpt_Delay_JS: too large to scan, say so in the log.
+        if ( null === $html ) {
+            if ( class_exists( 'EasyOpt_Debug_Log' ) ) {
+                EasyOpt_Debug_Log::warn( 'defer-js', sprintf( 'Defer JS skipped this page: it is too large to scan (%d KB, PCRE error %d).', (int) ( strlen( $easyopt_original ) / 1024 ), preg_last_error() ) );
+            }
+            return $easyopt_original;
+        }
+        $easyopt_original = null;
+
         if ( $mask ) {
             $html = $mask->unmask( $html );
         }
 
         return $html;
+    }
+
+    /** (2.8.2) The built-in list as one regex. Minify JS skips the same files. */
+    public static function builtin_regex() {
+        return '#(' . str_replace( '#', '\#', implode( '|', self::EXTERNAL_EXCLUSIONS ) ) . ')#i';
     }
 
     /** Defer one script file, or wrap one inline jQuery snippet. */
@@ -174,7 +189,9 @@ class EasyOpt_Defer_JS {
 
         if ( ! self::has_src( $atts ) ) {
             if ( $wrap && self::wraps( $tag, $atts, $body, $excludes ) ) {
-                return '<script' . $atts . ">window.addEventListener('DOMContentLoaded', function() {" . $body . '});</script>';
+                // (2.8.2) Newline first: code ending in a `// comment` used
+                // to swallow the closing `});` and never ran.
+                return '<script' . $atts . ">window.addEventListener('DOMContentLoaded', function() {" . $body . "\n});</script>";
             }
             return $tag;
         }
@@ -192,12 +209,12 @@ class EasyOpt_Defer_JS {
             return false;
         }
         foreach ( $excludes as $pattern ) {
-            if ( '' !== $pattern && false !== stripos( $tag, $pattern ) ) {
+            if ( '' !== $pattern && EasyOpt_Config::text_matches( $tag, $pattern ) ) {
                 return false;
             }
         }
-        return ! ( preg_match( '/(?<![\w-])src\s*=\s*["\']([^"\']+)["\']/i', $atts, $src )
-                   && preg_match( $builtin, $src[1] ) );
+        return ! ( preg_match( '/(?<![\w-])src\s*=\s*(?:["\']([^"\']+)["\']|([^\s"\'>]+))/i', $atts, $src )
+                   && preg_match( $builtin, isset( $src[2] ) && '' !== $src[2] ? $src[2] : $src[1] ) );
     }
 
     /** Does this inline code call jQuery, and may it be wrapped? */
@@ -209,7 +226,7 @@ class EasyOpt_Defer_JS {
             return false;
         }
         foreach ( array_merge( self::INLINE_EXCLUSIONS, $excludes ) as $pattern ) {
-            if ( '' !== $pattern && false !== stripos( $tag, $pattern ) ) {
+            if ( '' !== $pattern && EasyOpt_Config::text_matches( $tag, $pattern ) ) {
                 return false;
             }
         }
@@ -218,15 +235,16 @@ class EasyOpt_Defer_JS {
 
     /** A classic script? (Not a module, JSON, template, or a tag Delay JS already rewrote.) */
     private static function is_classic( $atts ) {
-        if ( preg_match( '/\btype\s*=\s*["\']([^"\']*)["\']/i', $atts, $m ) ) {
-            return in_array( strtolower( trim( $m[1] ) ), self::JS_TYPES, true );
+        // (2.8.2) Unquoted values too; `data-type=` is not a type.
+        if ( preg_match( '/(?<![\w-])type\s*=\s*(?:["\']([^"\']*)["\']|([^\s"\'>]+))/i', $atts, $m ) ) {
+            return in_array( strtolower( trim( isset( $m[2] ) && '' !== $m[2] ? $m[2] : $m[1] ) ), self::JS_TYPES, true );
         }
         return true;
     }
 
     /** Has a real src (not Delay JS's data-easyopt-src)? */
     private static function has_src( $atts ) {
-        return 1 === preg_match( '/(?<![\w-])src\s*=\s*["\'][^"\']+["\']/i', $atts );
+        return 1 === preg_match( '/(?<![\w-])src\s*=\s*(?:["\'][^"\']+["\']|[^\s"\'>]+)/i', $atts );
     }
 
     /**

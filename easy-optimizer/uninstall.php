@@ -134,7 +134,7 @@ $wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}easyopt_queue" );
 $wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}easyopt_callbacks" );
 $wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}easyopt_queries" );
 // (2.4.0) PSI benchmark options.
-foreach ( array( 'easyopt_psi_credentials', 'easyopt_psi_results', 'easyopt_psi_quota', 'easyopt_psi_bypass', 'easyopt_psi_verify_code', 'easyopt_psi_job_state', 'easyopt_psi_key_status', 'easyopt_psi_first_after' ) as $easyopt_psi_opt ) {
+foreach ( array( 'easyopt_psi_credentials', 'easyopt_psi_results', 'easyopt_psi_quota', 'easyopt_psi_bypass', 'easyopt_psi_verify_code', 'easyopt_psi_job_state', 'easyopt_psi_key_status', 'easyopt_psi_first_after', 'easyopt_psi_cloud', 'easyopt_cloud_forced' ) as $easyopt_psi_opt ) {
     delete_option( $easyopt_psi_opt );
 }
 $wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}easyopt_lcp" );
@@ -254,6 +254,8 @@ if ( is_multisite() && isset( $wpdb->sitemeta ) ) {
 
 // 11. Remove tracking opt-in data.
 delete_option( 'easyopt_tracking_optin' );
+delete_option( 'easyopt_cache_expire_iv' );
+wp_clear_scheduled_hook( 'easyopt_cache_expire' );
 delete_option( 'easyopt_tracking_asked_at' );
 delete_option( 'easyopt_tracked_version' );
 $ts = wp_next_scheduled( 'easyopt_weekly_tracking' );

@@ -29,7 +29,8 @@ class EasyOpt_Compat_LazyLoad {
         if ( ! is_admin() ) {
             return;
         }
-        add_action( 'admin_init',    array( __CLASS__, 'detect' ) );
+        // (2.8.2) detect() runs from render_notice(), on the screens that can
+        // show the notice, instead of on every wp-admin page load.
         add_action( 'admin_notices', array( __CLASS__, 'render_notice' ) );
     }
 
@@ -139,6 +140,10 @@ class EasyOpt_Compat_LazyLoad {
      */
     public static function render_notice() {
 
+        if ( class_exists( 'EasyOpt_Notices' ) && ! EasyOpt_Notices::is_advisory_screen() ) {
+            return;
+        }
+        self::detect();
         if ( empty( self::$conflicts ) ) {
             return;
         }

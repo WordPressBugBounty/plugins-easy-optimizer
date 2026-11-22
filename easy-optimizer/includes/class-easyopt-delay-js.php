@@ -57,6 +57,7 @@ class EasyOpt_Delay_JS {
 
         // Protect <textarea>/<pre>/<code>/<xmp>/<noscript>/<svg> so literal
         // <script> markup shown as text on the page is never rewritten.
+        $easyopt_original = $html;
         $mask = class_exists( 'EasyOpt_HTML_Mask' ) ? new EasyOpt_HTML_Mask() : null;
         if ( $mask ) {
             $html = $mask->mask( $html );
@@ -80,6 +81,16 @@ class EasyOpt_Delay_JS {
             },
             $html
         );
+
+        // (2.8.2) null = the regex engine gave up (a very large inline
+        // script). The page goes out untouched, and the log now says so.
+        if ( null === $html ) {
+            if ( class_exists( 'EasyOpt_Debug_Log' ) ) {
+                EasyOpt_Debug_Log::warn( 'delay-js', sprintf( 'Delay JS skipped this page: it is too large to scan (%d KB, PCRE error %d).', (int) ( strlen( $easyopt_original ) / 1024 ), preg_last_error() ) );
+            }
+            return $easyopt_original;
+        }
+        $easyopt_original = null;
 
         // Inject the loader script before the LAST </body> tag.
         // Using strrpos() so multiple </body> tags (from theme bugs or
@@ -156,7 +167,7 @@ class EasyOpt_Delay_JS {
             $content     = $sm[2];
 
             // Skip external scripts (have src=).
-            if ( preg_match( '/\bsrc\s*=/i', $atts_string ) ) {
+            if ( preg_match( '/(?<![\w-])src\s*=/i', $atts_string ) ) {
                 continue;
             }
 
@@ -167,12 +178,8 @@ class EasyOpt_Delay_JS {
             // is doubly wrong: it postpones hydration past the interaction
             // that needs it, AND moving the code to a different URL changes
             // how its relative imports resolve.
-            if ( preg_match( '/type\s*=\s*["\']([^"\']+)["\']/i', $atts_string, $type_match ) ) {
-                $type_val = strtolower( trim( $type_match[1] ) );
-                $allowed  = array( 'text/javascript', 'application/javascript', '' );
-                if ( ! in_array( $type_val, $allowed, true ) ) {
-                    continue;
-                }
+            if ( ! self::is_delayable_type( $atts_string ) ) {
+                continue;
             }
 
             // Empty body — nothing to externalise.
@@ -258,7 +265,7 @@ class EasyOpt_Delay_JS {
                 }
                 continue;
             }
-            if ( ! preg_match( '/\bsrc\s*=/i', $t[1] ) && '' !== trim( $t[2] ) && EasyOpt_JS_Graph::uses_jquery( $t[2] ) ) {
+            if ( ! preg_match( '/(?<![\w-])src\s*=/i', $t[1] ) && '' !== trim( $t[2] ) && EasyOpt_JS_Graph::uses_jquery( $t[2] ) ) {
                 $jquery = true;
             }
         }
@@ -272,8 +279,11 @@ class EasyOpt_Delay_JS {
 
     /** Classic script (no type, text/javascript, application/javascript)? */
     private static function is_delayable_type( $atts_string ) {
-        if ( preg_match( '/type\s*=\s*["\']([^"\']+)["\']/i', $atts_string, $type_match ) ) {
-            return in_array( strtolower( trim( $type_match[1] ) ), array( 'text/javascript', 'application/javascript', '' ), true );
+        // (2.8.2) The value may be unquoted (`type=module`,
+        // `type=application/ld+json`), and `data-type=` is not a type.
+        if ( preg_match( '/(?<![\w-])type\s*=\s*(?:["\']([^"\']*)["\']|([^\s"\'>]+))/i', $atts_string, $type_match ) ) {
+            $type_val = isset( $type_match[2] ) && '' !== $type_match[2] ? $type_match[2] : $type_match[1];
+            return in_array( strtolower( trim( $type_val ) ), array( 'text/javascript', 'application/javascript', '' ), true );
         }
         return true;
     }
@@ -281,7 +291,8 @@ class EasyOpt_Delay_JS {
     /** Does any exclusion pattern match the whole tag (src, id, content)? */
     private static function is_excluded( $full_tag, array $exclusions ) {
         foreach ( $exclusions as $excl ) {
-            if ( '' !== $excl && false !== stripos( $full_tag, $excl ) ) {
+            // (2.8.2) `*` and `(.*)` are wildcards; plain text is "contains".
+            if ( '' !== $excl && EasyOpt_Config::text_matches( $full_tag, $excl ) ) {
                 return true;
             }
         }
@@ -297,9 +308,53 @@ class EasyOpt_Delay_JS {
      * files Include Inline Scripts makes, which only look like our own.
      */
     private static function is_own_script( $full_tag ) {
-        return (int) EasyOpt_Config::get( 'delay_js_external_only', 0 )
-            && false === stripos( $full_tag, '/easyopt/js/inline/' )
-            && self::is_excluded( $full_tag, array( '/wp-content/', '/wp-includes/', 'jquery.min.js', 'jquery.js', 'jquery-migrate' ) );
+        if ( ! (int) EasyOpt_Config::get( 'delay_js_external_only', 0 )
+            || false !== stripos( $full_tag, '/easyopt/js/inline/' ) ) {
+            return false;
+        }
+        // (2.8.2) A file is ours by its HOST (this site, its CDN, the Cloud
+        // CDN), not by having /wp-content/ somewhere in the address: that
+        // counted another site's files as ours and our own files on a CDN
+        // as external.
+        if ( preg_match( '/^<script\b[^>]*?(?<![\w-])src\s*=\s*(?:["\']([^"\']+)["\']|([^\s"\'>]+))/i', $full_tag, $m ) ) {
+            $src = isset( $m[2] ) && '' !== $m[2] ? $m[2] : $m[1];
+            if ( self::is_excluded( $src, array( 'jquery.min.js', 'jquery.js', 'jquery-migrate' ) ) ) {
+                return true;
+            }
+            if ( ! preg_match( '#^(?:https?:)?//([^/?\#:]+)#i', trim( $src ), $h ) ) {
+                return true; // relative: this site
+            }
+            return isset( self::own_hosts()[ preg_replace( '/^www\./', '', strtolower( $h[1] ) ) ] );
+        }
+        return self::is_excluded( $full_tag, array( '/wp-content/', '/wp-includes/', 'jquery.min.js', 'jquery.js', 'jquery-migrate' ) );
+    }
+
+    /** (2.8.2) Hosts that serve this site's own files: host => true. */
+    private static function own_hosts() {
+        static $hosts = null;
+        if ( null !== $hosts ) {
+            return $hosts;
+        }
+        $urls = array(
+            home_url(),
+            site_url(),
+            content_url(),
+            (string) EasyOpt_Config::get( 'easyopt_cdn_custom_url', '' ),
+            (string) EasyOpt_Config::get( 'cloud_endpoint', '' ),
+            class_exists( 'EasyOpt_CDN' ) ? (string) EasyOpt_CDN::endpoint() : '',
+        );
+        $hosts = array();
+        foreach ( $urls as $u ) {
+            $u = trim( $u );
+            if ( '' === $u ) {
+                continue;
+            }
+            $host = wp_parse_url( false === strpos( $u, '//' ) ? '//' . $u : $u, PHP_URL_HOST );
+            if ( $host ) {
+                $hosts[ preg_replace( '/^www\./', '', strtolower( $host ) ) ] = true;
+            }
+        }
+        return $hosts;
     }
 
     /**
@@ -325,12 +380,8 @@ class EasyOpt_Delay_JS {
         // scheduler. Delaying them postponed block hydration until the first
         // user interaction, which swallowed that interaction. Defer JS already
         // excluded them; this aligns the two.
-        if ( preg_match( '/type\s*=\s*["\']([^"\']+)["\']/i', $atts_string, $type_match ) ) {
-            $type_val = strtolower( trim( $type_match[1] ) );
-            $allowed  = array( 'text/javascript', 'application/javascript', '' );
-            if ( ! in_array( $type_val, $allowed, true ) ) {
-                return $full_tag;
-            }
+        if ( ! self::is_delayable_type( $atts_string ) ) {
+            return $full_tag;
         }
 
         // Check exclusions — match against entire tag (src, id, content).
@@ -347,7 +398,8 @@ class EasyOpt_Delay_JS {
         }
 
         // Determine if external or inline.
-        $has_src = preg_match( '/\bsrc\s*=\s*["\']([^"\']+)["\']/i', $atts_string );
+        // (2.8.2) Quoted or not; `data-src=` is not a src.
+        $has_src = preg_match( '/(?<![\w-])src\s*=\s*(?:["\'][^"\']+["\']|[^\s"\'>]+)/i', $atts_string );
 
         if ( $has_src ) {
             return self::rewrite_external( $full_tag, $atts_string, $content );
@@ -364,12 +416,10 @@ class EasyOpt_Delay_JS {
         $new_atts = $atts_string;
 
         // src → data-easyopt-src
-        $new_atts = preg_replace( '/\bsrc\s*=/i', 'data-easyopt-src=', $new_atts, 1 );
+        $new_atts = preg_replace( '/(?<![\w-])src\s*=/i', 'data-easyopt-src=', $new_atts, 1 );
 
         // type → data-easyopt-type (if exists)
-        if ( preg_match( '/\btype\s*=\s*["\'][^"\']*["\']/i', $new_atts ) ) {
-            $new_atts = preg_replace( '/\btype\s*=/i', 'data-easyopt-type=', $new_atts, 1 );
-        }
+        $new_atts = preg_replace( '/(?<![\w-])type\s*=/i', 'data-easyopt-type=', $new_atts, 1 );
 
         // Add type="easyoptscript"
         $new_tag = '<script type="easyoptscript" ' . trim( $new_atts ) . '>' . $content . '</script>';
@@ -390,9 +440,7 @@ class EasyOpt_Delay_JS {
         $new_atts = $atts_string;
 
         // type → data-easyopt-type (if exists)
-        if ( preg_match( '/\btype\s*=\s*["\'][^"\']*["\']/i', $new_atts ) ) {
-            $new_atts = preg_replace( '/\btype\s*=/i', 'data-easyopt-type=', $new_atts, 1 );
-        }
+        $new_atts = preg_replace( '/(?<![\w-])type\s*=/i', 'data-easyopt-type=', $new_atts, 1 );
 
         $new_tag = '<script type="easyoptscript" ' . trim( $new_atts ) . '>' . $content . '</script>';
 
@@ -419,6 +467,9 @@ class EasyOpt_Delay_JS {
             // it waited for an interaction on Mac/Linux desktops, so visitors
             // who left without scrolling or moving the mouse were never counted.
             'independent-analytics-script',
+            // (2.8.2) Reloads a script or stylesheet from the origin when the
+            // CDN copy fails; delayed, it would miss the failures it is for.
+            'easyopt-cdn-fallback',
         );
 
         // jQuery exclusions — on by default (preserves existing behavior).
@@ -426,6 +477,10 @@ class EasyOpt_Delay_JS {
             $defaults[] = 'jquery.min.js';
             $defaults[] = 'jquery.js';
             $defaults[] = 'wp-includes/js/dist/';
+            // (2.8.2) jQuery's own inline parts (noConflict, migrate mute)
+            // stay with it instead of waiting for an interaction.
+            $defaults[] = 'jquery-core-js';
+            $defaults[] = 'jquery-migrate';
         }
 
         $user = EasyOpt_Config::get( 'delay_js_exclude', '' );
@@ -463,7 +518,9 @@ class EasyOpt_Delay_JS {
             return false;
         }
 
-        $current = home_url( isset( $_SERVER['REQUEST_URI'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '' );
+        // (2.8.2) esc_url_raw, not sanitize_text_field: that one deletes every
+        // %XX, so /caf%C3%A9/ was compared as /caf/ and never matched.
+        $current = home_url( isset( $_SERVER['REQUEST_URI'] ) ? esc_url_raw( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '' );
         $lines   = array_filter( array_map( 'trim', preg_split( '/\r\n|\r|\n/', (string) $excludes ) ) );
 
         foreach ( $lines as $pattern ) {

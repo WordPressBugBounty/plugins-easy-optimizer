@@ -544,6 +544,27 @@ class EasyOpt_Config {
         return 1 === (int) self::get( 'delay_js', 0 ) && 'defer' === self::get( 'delay_js_method', 'delay' );
     }
 
+    /**
+     * (2.8.2) Does one line of a script or stylesheet exclude list match this
+     * text? Plain text stays a case-insensitive "contains", as it always was.
+     * A `*` stands for any run of characters, and WP Rocket's `(.*)` is read
+     * as `*`, so a list copied from there works.
+     *
+     * @param string $haystack The tag (or URL) being tested.
+     * @param string $pattern  One line of the list.
+     * @return bool
+     */
+    public static function text_matches( $haystack, $pattern ) {
+        $pattern = str_replace( '(.*)', '*', trim( (string) $pattern ) );
+        if ( '' === trim( $pattern, '*' ) ) {
+            return false;
+        }
+        if ( false === strpos( $pattern, '*' ) ) {
+            return false !== stripos( (string) $haystack, $pattern );
+        }
+        return 1 === preg_match( '#' . str_replace( '\*', '.*?', preg_quote( $pattern, '#' ) ) . '#is', (string) $haystack );
+    }
+
     /** (2.8.0) Defer's exclusion list, falling back to Delay's for a not-yet-migrated site. */
     public static function defer_js_exclude() {
         if ( 'defer' === self::get( 'delay_js_method', 'delay' ) && '' === trim( (string) self::get( 'defer_js_exclude', '' ) ) ) {

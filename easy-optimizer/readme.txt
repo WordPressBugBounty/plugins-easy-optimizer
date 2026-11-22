@@ -5,7 +5,7 @@ Tags: speed, cache, core web vitals, pagespeed, lazy load
 Requires at least: 6.4
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 2.8.1
+Stable tag: 2.8.2
 License: GNU General Public License v2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -254,6 +254,28 @@ Easy Optimizer's usage analytics are opt-in and disabled by default. When enable
 
 == Changelog ==
 
+= 2.8.2 =
+* Fixed: Remove Unused CSS rebuilt the Used CSS for a whole post type again and again on sites where every post carries its own class or id, such as `post-123`. A class or id that no stylesheet mentions no longer starts a rebuild.
+* Fixed: building Used CSS could run out of memory on a page with a very large inline script or JSON block.
+* Fixed: a Used CSS rebuild cleared the CDN or server cache even when the rebuilt CSS was the same as before, and 404 and search pages were built during the visitor's request.
+* Fixed: Used CSS could be added twice to one page, picked up stylesheets inside `<noscript>`, removed a stylesheet it had not been able to read, and missed `</BODY>` written in capitals.
+* Fixed: Delay and Defer JavaScript returned an empty page when a very large page went over PHP's regex limit. The page is now left as it was, and the Debug Log says so.
+* Fixed: Delay, Defer and Minify missed scripts written without quotes around `type` or `src`, and changed code inside `<template>` tags.
+* Fixed: with a custom CDN address, Delay external scripts only treated your own scripts on the CDN as external.
+* Fixed: Minify did not replace stylesheet and script addresses containing `&#038;`, and with Defer on it could merge scripts Defer leaves alone.
+* Fixed: Add Missing Image Dimensions gave an image the file's size when the tag already had one side set, which stretched it. It now works out the missing side from the file's shape.
+* Fixed: lazy loading of inline background images dropped the other layers of a background with more than one image or a gradient, and lazy loaded the first background on the page even with Exclude First set.
+* Fixed: lazy loading and image dimensions did not find the file for addresses with a query string, a different scheme or encoded characters, and changed images inside `<template>` tags.
+* Fixed: Excluded URLs lost encoded characters on save (`/caf%C3%A9/` became `/caf/`) and did not match a full address pasted with the domain.
+* Fixed: Cache Lifetime did not expire pages for logged-out visitors in .htaccess mode, because the web server serves those pages without PHP and nothing checked their age. Expired pages are now removed in the background every 5 to 60 minutes (a twelfth of the lifetime), in every serving mode. This runs on WP-Cron, so a real server cron keeps it on time on sites with little logged-in traffic.
+* Fixed: when a WooCommerce scheduled sale started or ended, cached pages kept the old price until the cache was cleared, because WooCommerce changes the price without a normal product save. The product page, shop page, its categories and the home page are now cleared when a sale starts or ends.
+* Fixed: with Cache Query String, one page could collect an unlimited number of cached copies. A page now keeps at most 50; further values are served without caching.
+* Fixed: pages cached while Cloud Optimization was active kept CDN addresses after it stopped (trial ended or allowance used up), and the other way round. The page cache is now cleared when that changes.
+* Fixed: Disconnect left on the settings that connecting to Cloud Optimization had switched on. It now puts each one back the way it was, unless you changed it since.
+* Improved: exclude lists for Delay, Defer and Minify accept `*` as a wildcard, and WP Rocket's `(.*)`. Lazy Load and Missing Dimensions lists accept `.class`, `#id` and `*`, and match background images by address.
+* Improved: the Cloud tab lists the settings that connecting switched on, and shows your PageSpeed score from before connecting next to one measured about 30 minutes after.
+* Improved: less work on admin page loads (the lazy load and font conflict checks only run where their notice can show), no Redis reconnect attempt on every request while the server is down, and WooCommerce stock changes no longer look up pages to purge while the page cache is off.
+
 = 2.8.1 =
 * Fixed: with Remove Unused CSS on, the preload for the main image was placed after the Used CSS, so the browser could not start loading that image until it had read all of the CSS. The image preload now comes first, then the Used CSS, then the font preloads.
 * Fixed: the Used CSS kept every animation (@keyframes) of an animation library, even on a page that uses one or two. Animations that neither the kept CSS nor the page refers to are now left out. On Elementor pages this can remove a third of the inline CSS. Clear Used CSS once to rebuild it.
@@ -404,6 +426,9 @@ Easy Optimizer's usage analytics are opt-in and disabled by default. When enable
 Full release notes for 2.7.5 and older are in the [2.7.5 readme](https://plugins.svn.wordpress.org/easy-optimizer/tags/2.7.5/readme.txt).
 
 == Upgrade Notice ==
+
+= 2.8.2 =
+Fixes from a full audit: Used CSS no longer rebuilds over and over on large sites or runs out of memory, Delay and Defer cannot blank a very large page, image dimensions keep the image's shape, exclude lists accept wildcards, and Disconnect restores the settings Cloud switched on.
 
 = 2.8.1 =
 Faster main-image loading: the image preload now sits above the Used CSS and names the file the image really loads, only one image per device is top priority, unused animations are left out of the Used CSS, and Add Missing Image Dimensions now covers the main image and Cloud images.

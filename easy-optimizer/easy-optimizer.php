@@ -3,7 +3,7 @@
  * Plugin Name: Easy Optimizer – Speed, Cache & Core Web Vitals for PageSpeed
  * Plugin URI:  https://fluxpress.io
  * Description: Page cache, lazy load, used CSS, delay JS, font optimization, image CDN, LCP preload and more — everything you need to ace Core Web Vitals, in one plugin.
- * Version:     2.8.1
+ * Version:     2.8.2
  * Author:      FluxPress
  * Author URI:  https://fluxpress.io
  * Text Domain: easy-optimizer
@@ -24,7 +24,7 @@ if ( ! defined( 'EASYOPT_PLUGIN_FILE' ) ) {
     define( 'EASYOPT_PLUGIN_FILE', __FILE__ );
 }
 if ( ! defined( 'EASYOPT_VERSION' ) ) {
-    define( 'EASYOPT_VERSION', '2.8.1' );
+    define( 'EASYOPT_VERSION', '2.8.2' );
 }
 if ( ! defined( 'EASYOPT_CSS_LOGIC_VERSION' ) ) {
     // (2.5.0 / A2) Last plugin version in which the Used-CSS strip/keep/
@@ -1168,6 +1168,11 @@ final class Easy_Optimizer {
             return $buffer;
         }
 
+        // (2.8.2) Already there (a second pass over the same page).
+        if ( false !== strpos( $buffer, 'id="easyopt-lazy-shim"' ) ) {
+            return $buffer;
+        }
+
         $tag = '<script id="easyopt-lazy-shim">' . $js . '</script>';
 
         $pos = strripos( $buffer, '</body>' );
@@ -1912,6 +1917,7 @@ register_deactivation_hook( EASYOPT_PLUGIN_FILE, function () {
     wp_clear_scheduled_hook( 'easyopt_finalize_install' );
     wp_clear_scheduled_hook( 'easyopt_delayed_preload_start' );
     wp_clear_scheduled_hook( 'easyopt_cdn_health' ); // (2.8.0) re-added by admin_init on reactivation
+    wp_clear_scheduled_hook( 'easyopt_cache_expire' ); // (2.8.2) re-added on the next request after reactivation
 } );
 
 

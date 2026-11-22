@@ -146,6 +146,7 @@ class EasyOpt_LazyLoad {
 
         $image_index = 0;
         $token_index = 0;
+        $bg_index    = 0; // (2.8.2) inline backgrounds seen so far
 
         while ( $p->next_tag() ) {
 
@@ -233,7 +234,17 @@ class EasyOpt_LazyLoad {
                     // Background-image lazyload can target any element.
                     if ( $lazy_images && ! $skip_this ) {
                         $style = (string) $p->get_attribute( 'style' );
-                        if ( '' !== $style && false !== stripos( $style, 'background-image' ) ) {
+                        // (2.8.2) `background:` shorthand too, not only
+                        // `background-image:`.
+                        if ( '' !== $style && false !== stripos( $style, 'background' ) && false !== stripos( $style, 'url(' ) ) {
+                            // (2.8.2) "Exclude First" counted <img> only, so a
+                            // hero painted as a background (usually the LCP
+                            // element) was lazy-loaded. The first inline
+                            // background is now left alone as well, when it
+                            // comes before the last excluded image.
+                            if ( 0 === $bg_index++ && $image_index < $exclude_first ) {
+                                break;
+                            }
                             self::bg_image_lazyify( $p, $style, $exclude_lines );
                         }
                     }
@@ -273,7 +284,7 @@ class EasyOpt_LazyLoad {
             $tag = $p->get_tag();
 
             if ( $p->is_tag_closer() ) {
-                if ( 'NOSCRIPT' === $tag && $noscript_depth > 0 ) {
+                if ( ( 'NOSCRIPT' === $tag || 'TEMPLATE' === $tag ) && $noscript_depth > 0 ) {
                     $noscript_depth--;
                 } elseif ( 'PICTURE' === $tag && $picture_stack ) {
                     array_pop( $picture_stack );
@@ -299,7 +310,8 @@ class EasyOpt_LazyLoad {
             if ( $noscript_depth > 0 || null !== $wpadminbar ) {
                 $skip_bookmarks[ $token_index ] = true;
             }
-            if ( 'NOSCRIPT' === $tag ) {
+            // (2.8.2) <template> too: its content is cloned later by a script.
+            if ( 'NOSCRIPT' === $tag || 'TEMPLATE' === $tag ) {
                 $noscript_depth++;
             }
 
@@ -405,7 +417,8 @@ class EasyOpt_LazyLoad {
         ) {
             return false;
         }
-        if ( false === filter_var( $src, FILTER_VALIDATE_URL ) ) {
+        // (2.8.2) `//www.youtube.com/embed/…` is a valid address too.
+        if ( false === filter_var( 0 === strpos( $src, '//' ) ? 'https:' . $src : $src, FILTER_VALIDATE_URL ) ) {
             return false;
         }
         return ! self::tag_excluded_by_lines( $p, $exclude_lines );
@@ -535,7 +548,7 @@ class EasyOpt_LazyLoad {
             return false;
         }
         $src = trim( (string) $p->get_attribute( 'src' ) );
-        if ( ! preg_match( '#^https?://(?:www\.)?(youtube(?:-nocookie)?\.com)/embed/([A-Za-z0-9_-]{11})(?:\?([^\#]*))?(?:\#.*)?$#i', $src, $m ) ) {
+        if ( ! preg_match( '#^(?:https?:)?//(?:www\.)?(youtube(?:-nocookie)?\.com)/embed/([A-Za-z0-9_-]{11})(?:\?([^\#]*))?(?:\#.*)?$#i', $src, $m ) ) {
             return false;
         }
         $query = isset( $m[3] ) ? (string) $m[3] : '';
@@ -660,13 +673,13 @@ class EasyOpt_LazyLoad {
 
         // Compare path-only so CDN rewriting and protocol differences
         // between the recorded URL and the rendered one don't cause a miss.
-        $needle = (string) wp_parse_url( $url, PHP_URL_PATH );
+        $needle = rawurldecode( (string) wp_parse_url( $url, PHP_URL_PATH ) );
         if ( '' === $needle ) {
             return false;
         }
 
         foreach ( $lcp as $candidate ) {
-            $path = (string) wp_parse_url( (string) $candidate, PHP_URL_PATH );
+            $path = rawurldecode( (string) wp_parse_url( (string) $candidate, PHP_URL_PATH ) );
             if ( '' !== $path && $path === $needle ) {
                 return true;
             }
@@ -687,16 +700,47 @@ class EasyOpt_LazyLoad {
             return;
         }
 
-        if ( ! preg_match( '/background-image\s*:\s*url\(\s*([^\)]+)\s*\)/i', $style, $m ) ) {
+        // (2.8.2) Only a declaration that is ONE image and nothing else is
+        // moved. `background-image:url(a.jpg), linear-gradient(…)` used to
+        // lose its name and leave `, linear-gradient(…)` behind, which
+        // dropped the overlay. Several layers, gradients, !important and
+        // data: images are now left exactly as written.
+        $new_style = '';
+        if ( preg_match( '/(?<![\w-])background-image\s*:\s*([^;]*);?/i', $style, $d ) ) {
+            if ( ! preg_match( '/^url\(\s*([^\)]+)\s*\)$/i', trim( $d[1] ), $m ) ) {
+                return;
+            }
+            $new_style = str_replace( $d[0], '', $style );
+        } elseif ( preg_match( '/(?<![\w-])background\s*:\s*([^;]*)/i', $style, $d ) ) {
+            // `background:` shorthand with a single image: the image moves,
+            // colour / position / size / repeat stay.
+            if ( 1 !== substr_count( strtolower( $d[1] ), 'url(' )
+                || false !== strpos( $d[1], ',' )
+                || preg_match( '/!important|gradient\(|image-set\(/i', $d[1] )
+                || ! preg_match( '/url\(\s*([^\)]+)\s*\)/i', $d[1], $m ) ) {
+                return;
+            }
+            $rest      = trim( str_replace( $m[0], '', $d[1] ) );
+            $new_style = str_replace( $d[0], '' === $rest ? '' : 'background:' . $rest, $style );
+        } else {
             return;
         }
         $url = trim( $m[1], " \t\n\r\0\x0B'\"" );
-        if ( '' === $url ) {
+        if ( '' === $url || 0 === stripos( $url, 'data:' ) ) {
             return;
         }
+        // (2.8.2) The measured LCP image, and anything "Exclude from Lazy
+        // Load" names by its address, stays a normal background.
+        if ( self::is_lcp_url( $url ) ) {
+            return;
+        }
+        foreach ( (array) $exclude_lines as $line ) {
+            if ( self::line_matches( $line, $url ) ) {
+                return;
+            }
+        }
 
-        $new_style = preg_replace( '/background-image\s*:\s*url\(\s*([^\)]+)\s*\)\s*;?/i', '', $style );
-        $new_style = trim( (string) $new_style );
+        $new_style = trim( (string) $new_style, " \t\n\r;" );
 
         $p->set_attribute( 'data-bg', $url );
         if ( '' === $new_style ) {
@@ -743,12 +787,25 @@ class EasyOpt_LazyLoad {
         if ( ! $dims ) {
             return;
         }
-        if ( '' === $w ) {
-            $p->set_attribute( 'width', (string) $dims[0] );
+        // (2.8.2) One side already set: the other follows the file's RATIO.
+        // Writing the file's own number next to it (width="320" on a 640x480
+        // file got height="480") stretched the picture.
+        if ( '' === $w && '' !== $h ) {
+            if ( ! ctype_digit( $h ) || (int) $h < 1 || $dims[1] < 1 ) {
+                return;
+            }
+            $p->set_attribute( 'width', (string) max( 1, (int) round( (int) $h * $dims[0] / $dims[1] ) ) );
+            return;
         }
-        if ( '' === $h ) {
-            $p->set_attribute( 'height', (string) $dims[1] );
+        if ( '' !== $w && '' === $h ) {
+            if ( ! ctype_digit( $w ) || (int) $w < 1 || $dims[0] < 1 ) {
+                return;
+            }
+            $p->set_attribute( 'height', (string) max( 1, (int) round( (int) $w * $dims[1] / $dims[0] ) ) );
+            return;
         }
+        $p->set_attribute( 'width', (string) $dims[0] );
+        $p->set_attribute( 'height', (string) $dims[1] );
     }
 
     private static function iframe_add_dims( $p ) {
@@ -789,17 +846,20 @@ class EasyOpt_LazyLoad {
             return true;
         }
 
+        $class   = (string) $p->get_attribute( 'class' );
+        $id      = (string) $p->get_attribute( 'id' );
         $needles = array(
-            (string) $p->get_attribute( 'class' ),
-            (string) $p->get_attribute( 'id' ),
+            $class,
+            $id,
             (string) $p->get_attribute( 'src' ),
+            (string) $p->get_attribute( 'srcset' ), // (2.8.2)
         );
         $haystack = implode( ' ', array_filter( $needles ) );
         if ( '' === $haystack ) {
             return true;
         }
         foreach ( self::$dims_exclude_patterns as $pattern ) {
-            if ( '' !== $pattern && false !== stripos( $haystack, $pattern ) ) {
+            if ( self::line_matches( $pattern, $haystack, $class, $id ) ) {
                 return false;
             }
         }
@@ -837,6 +897,21 @@ class EasyOpt_LazyLoad {
             return false;
         }
 
+        // (2.8.2) At most 1,000 files are measured in one request (5,000 took
+        // 6.6 s here, and far longer on a slow disk). The rest are measured
+        // the next time a page with them is built: nothing is stored for an
+        // image that was skipped.
+        // One file under many addresses (?ver=, ?i=) is measured once.
+        static $measured = 0;
+        static $by_file  = array();
+        if ( isset( $by_file[ $file ] ) ) {
+            self::$dim_cache[ $cache_key ] = $by_file[ $file ];
+            return $by_file[ $file ];
+        }
+        if ( ++$measured > (int) apply_filters( 'easyopt_dims_max_files_per_request', 1000 ) ) {
+            return false;
+        }
+
         $ext  = strtolower( pathinfo( $file, PATHINFO_EXTENSION ) );
         $dims = false;
 
@@ -865,6 +940,9 @@ class EasyOpt_LazyLoad {
             }
         }
 
+        if ( $dims ) {
+            $by_file[ $file ] = $dims;
+        }
         self::$dim_cache[ $cache_key ] = $dims;
         self::dim_store_put( $cache_key, $dims );
         return $dims;
@@ -1006,22 +1084,62 @@ class EasyOpt_LazyLoad {
         if ( false !== stripos( $url, '/plain/' ) && class_exists( 'EasyOpt_Rest_Cloud' ) ) {
             $url = EasyOpt_Rest_Cloud::unwrap_cdn_url( $url );
         }
+        // (2.8.2) Three kinds of local address used to map to no file, so
+        // the image silently got no dimensions: a root-relative one with a
+        // query string (/…/a.jpg?ver=2), a percent-encoded name (sp%20ace.jpg)
+        // and the site's own host written with the other scheme or www.
+        $url = explode( '#', explode( '?', $url )[0] )[0];
+        $url = (string) preg_replace( '#^https?:(?=//)#i', '', $url );
         if ( 0 === strpos( $url, '//' ) ) {
-            $url = ( is_ssl() ? 'https:' : 'http:' ) . $url;
+            $rest = (string) preg_replace( '#^//(?:www\.)?#i', '', $url );
+            $rel  = null;
+            foreach ( array( home_url(), site_url() ) as $base ) {
+                $base = (string) preg_replace( '#^https?://(?:www\.)?#i', '', trailingslashit( $base ) );
+                if ( 0 === stripos( $rest, $base ) ) {
+                    $rel = substr( $rest, strlen( $base ) );
+                    break;
+                }
+            }
+            if ( null === $rel ) {
+                return false;
+            }
+            $url = $rel;
         }
-        if ( 0 === strpos( $url, '/' ) && 0 !== strpos( $url, '//' ) ) {
-            return ABSPATH . ltrim( $url, '/' );
+        $rel     = ltrim( $url, '/' );
+        $decoded = rawurldecode( $rel );
+        if ( $decoded !== $rel && file_exists( ABSPATH . $decoded ) ) {
+            return ABSPATH . $decoded;
         }
-        $local = array(
-            trailingslashit( home_url() ),
-            trailingslashit( site_url() ),
-        );
-        $clean = explode( '?', $url )[0];
-        $rel   = str_ireplace( $local, '', $clean );
-        if ( preg_match( '#^https?://#i', $rel ) ) {
+        return ABSPATH . $rel;
+    }
+
+    /**
+     * (2.8.2) Does one line of an image exclude list match?
+     *
+     * Plain text is "contains", as before. Also understood now: `*` as a
+     * wildcard, `.name` as a class and `#name` as an id (CSS notation), and
+     * an address typed with either scheme.
+     *
+     * @param string $line     One line of the list.
+     * @param string $haystack Class, id and addresses of the tag, or one URL.
+     * @param string $class    The tag's class attribute, for `.name`.
+     * @param string $id       The tag's id, for `#name`.
+     * @return bool
+     */
+    public static function line_matches( $line, $haystack, $class = '', $id = '' ) {
+        $line = trim( (string) $line );
+        if ( '' === $line ) {
             return false;
         }
-        return ABSPATH . ltrim( $rel, '/' );
+        $first = $line[0];
+        if ( '.' === $first && strlen( $line ) > 1 && '' !== $class
+            && in_array( strtolower( substr( $line, 1 ) ), preg_split( '/\s+/', strtolower( $class ) ), true ) ) {
+            return true;
+        }
+        if ( '#' === $first && strlen( $line ) > 1 && 0 === strcasecmp( substr( $line, 1 ), trim( $id ) ) ) {
+            return true;
+        }
+        return EasyOpt_Config::text_matches( $haystack, (string) preg_replace( '#^https?:(?=//)#i', '', $line ) );
     }
 
     private static function has_class( $p, $class ) {
@@ -1060,9 +1178,11 @@ class EasyOpt_LazyLoad {
         if ( empty( $exclude_lines ) ) {
             return false;
         }
+        $class   = (string) $p->get_attribute( 'class' );
+        $id      = (string) $p->get_attribute( 'id' );
         $needles = array(
-            (string) $p->get_attribute( 'class' ),
-            (string) $p->get_attribute( 'id' ),
+            $class,
+            $id,
             (string) $p->get_attribute( 'src' ),
             (string) $p->get_attribute( 'srcset' ),
             (string) $p->get_attribute( 'data-src' ),
@@ -1072,7 +1192,7 @@ class EasyOpt_LazyLoad {
             return false;
         }
         foreach ( $exclude_lines as $line ) {
-            if ( '' !== $line && false !== stripos( $haystack, $line ) ) {
+            if ( self::line_matches( $line, $haystack, $class, $id ) ) {
                 return true;
             }
         }

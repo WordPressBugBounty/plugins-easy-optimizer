@@ -75,15 +75,36 @@ if ( ! function_exists( __NAMESPACE__ . '\\is_excluded_uri' ) ) {
      */
     function url_matches_pattern( $url, $pattern ) {
         $pattern = trim( (string) $pattern );
+        $url     = (string) $url;
         if ( '' === $pattern ) {
             return false;
         }
+        // (2.8.2) An entry pasted as a full address also matches when $url is
+        // only a path (the page cache compares the request path). A bare
+        // home address is left alone: reduced to "/" it would match every page.
+        if ( ! preg_match( '#^https?://#i', $url )
+            && preg_match( '#^https?://[^/?\#]+(/[^*]+.*)$#i', $pattern, $m ) && '/' !== $m[1] ) {
+            $pattern = $m[1];
+        }
+        if ( url_pattern_test( $url, $pattern ) ) {
+            return true;
+        }
+        // (2.8.2) /café/ and /caf%C3%A9/ are the same page: compare the
+        // decoded forms too.
+        if ( false !== strpos( $url . $pattern, '%' ) ) {
+            return url_pattern_test( rawurldecode( $url ), rawurldecode( $pattern ) );
+        }
+        return false;
+    }
+
+    /** One comparison of url_matches_pattern(): substring, or `*` wildcard. */
+    function url_pattern_test( $url, $pattern ) {
         if ( false === strpos( $pattern, '*' ) ) {
-            return false !== stripos( (string) $url, $pattern );
+            return false !== stripos( $url, $pattern );
         }
         // preg_quote escapes the asterisk to \*; turn only that back into .*
         $regex = '#' . str_replace( '\*', '.*', preg_quote( $pattern, '#' ) ) . '#i';
-        return 1 === preg_match( $regex, (string) $url );
+        return 1 === preg_match( $regex, $url );
     }
 
     /**

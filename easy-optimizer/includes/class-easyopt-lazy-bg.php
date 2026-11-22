@@ -363,7 +363,9 @@ class EasyOpt_Lazy_Bg {
             return true;
         }
         foreach ( self::$exclude as $line ) {
-            if ( false !== stripos( $abs, $line ) || false !== stripos( $prelude, $line ) ) {
+            // (2.8.2) `*` wildcards, and an address typed with either scheme.
+            $line = (string) preg_replace( '#^https?:(?=//)#i', '', $line );
+            if ( EasyOpt_Config::text_matches( $abs, $line ) || EasyOpt_Config::text_matches( $prelude, $line ) ) {
                 return true;
             }
         }

@@ -1322,7 +1322,9 @@ class EasyOpt_Cache_Preload {
             @unlink( $legacy_file );
         }
 
-        update_option( 'easyopt_preload_migrated_version', EASYOPT_VERSION, false );
+        // (2.8.2) Autoloaded: this is read on every request, and as a
+        // non-autoloaded option it cost one query each time.
+        update_option( 'easyopt_preload_migrated_version', EASYOPT_VERSION, true );
     }
 
     /* ───────────────────────────────────────────────

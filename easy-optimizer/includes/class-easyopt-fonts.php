@@ -1092,7 +1092,7 @@ class EasyOpt_Fonts {
             return false;
         }
 
-        $current = home_url( isset( $_SERVER['REQUEST_URI'] ) ? sanitize_text_field( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '' );
+        $current = home_url( isset( $_SERVER['REQUEST_URI'] ) ? esc_url_raw( wp_unslash( $_SERVER['REQUEST_URI'] ) ) : '' ); // (2.8.2) keeps %XX
         $lines   = array_filter( array_map( 'trim', explode( "\n", (string) $excludes ) ) );
 
         foreach ( $lines as $pattern ) {

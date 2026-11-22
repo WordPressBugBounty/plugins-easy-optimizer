@@ -200,6 +200,11 @@ class EasyOpt_Cache {
         // throttle that guards the opportunistic (done-flip) reconciles.
         add_action( 'easyopt_queue_gc', array( __CLASS__, 'reconcile_page_counter_daily' ) );
 
+        // (2.8.2) Cache Lifetime in every serving mode — see expire_sweep().
+        add_filter( 'cron_schedules', array( __CLASS__, 'register_expire_schedule' ) );
+        add_action( self::EXPIRE_HOOK, array( __CLASS__, 'expire_sweep' ) );
+        self::maybe_schedule_expire();
+
         // Comments: purge ONLY the affected post's page — never the whole
         // cache. New comments, status changes (approve/spam/trash) and edits
         // all touch a single post's HTML.
@@ -394,6 +399,22 @@ class EasyOpt_Cache {
                 EasyOpt_Debug_Log::info( 'cache', 'Skip write: could not resolve a cache file path for this request.' );
             }
             return $html;
+        }
+
+        // (2.8.2) "Cache Query String" keeps one copy per value, and nothing
+        // limited how many: anything that walks the parameter (a crawler, an
+        // affiliate network) grew the folder until the next clear. A page now
+        // keeps at most 50 such copies; further values are served uncached.
+        if ( '' !== self::query_string_tag() && ! file_exists( $path ) && ! file_exists( $path . '_gzip' ) ) {
+            $easyopt_max    = (int) apply_filters( 'easyopt_cache_query_copies_max', 50 );
+            $easyopt_copies = glob( dirname( $path ) . '/index*-q-*.html*', GLOB_NOSORT );
+            $easyopt_copies = is_array( $easyopt_copies ) ? array_unique( preg_replace( '/_gzip$/', '', $easyopt_copies ) ) : array();
+            if ( count( $easyopt_copies ) >= $easyopt_max ) {
+                if ( class_exists( 'EasyOpt_Debug_Log' ) ) {
+                    EasyOpt_Debug_Log::info( 'cache', sprintf( 'Skip write: this page already has %d query-string copies (limit %d).', count( $easyopt_copies ), $easyopt_max ) );
+                }
+                return $html;
+            }
         }
 
         // Don't let the live MISS response itself end up in a CDN edge cache —
@@ -2485,6 +2506,163 @@ class EasyOpt_Cache {
                 'Asset-cache GC removed %d file(s) not referenced by any render in %d days.',
                 $deleted, $days
             ) );
+        }
+        return $deleted;
+    }
+
+    /* ───────────────────────────────────────────────
+     *  Cache Lifetime sweep (2.8.2)
+     * ─────────────────────────────────────────────── */
+
+    const EXPIRE_HOOK     = 'easyopt_cache_expire';
+    const EXPIRE_SCHEDULE = 'easyopt_cache_expire';
+    const EXPIRE_OPTION   = 'easyopt_cache_expire_iv';
+
+    /** Cache Lifetime in seconds; 0 = until cleared. */
+    private static function expire_ttl() {
+        return (int) apply_filters( 'easyopt_cache_ttl', (int) EasyOpt_Config::get( 'cache_ttl', 0 ) );
+    }
+
+    /**
+     * How often the sweep runs: a twelfth of the lifetime, between 5 minutes
+     * and 1 hour. A page is then at most lifetime + interval old.
+     */
+    public static function expire_interval( $ttl ) {
+        return (int) min( HOUR_IN_SECONDS, max( 5 * MINUTE_IN_SECONDS, intdiv( (int) $ttl, 12 ) ) );
+    }
+
+    public static function register_expire_schedule( $schedules ) {
+        $ttl = self::expire_ttl();
+        $schedules[ self::EXPIRE_SCHEDULE ] = array(
+            'interval' => self::expire_interval( $ttl > 0 ? $ttl : HOUR_IN_SECONDS ),
+            'display'  => __( 'Easy Optimizer expired-page sweep', 'easy-optimizer' ),
+        );
+        return $schedules;
+    }
+
+    /**
+     * Keep the sweep scheduled while the page cache is on with a lifetime,
+     * and gone otherwise. One autoloaded option read per request; the cron
+     * array is touched only when the wanted interval changes.
+     */
+    public static function maybe_schedule_expire() {
+        $ttl  = self::is_enabled() ? self::expire_ttl() : 0;
+        $want = $ttl > 0 ? self::expire_interval( $ttl ) : 0;
+        $have = (int) get_option( self::EXPIRE_OPTION, 0 );
+        if ( $want === $have && ( 0 === $want || wp_next_scheduled( self::EXPIRE_HOOK ) ) ) {
+            return;
+        }
+        wp_clear_scheduled_hook( self::EXPIRE_HOOK );
+        if ( $want > 0 ) {
+            wp_schedule_event( time() + $want, self::EXPIRE_SCHEDULE, self::EXPIRE_HOOK );
+        }
+        update_option( self::EXPIRE_OPTION, $want, true );
+    }
+
+    /**
+     * Delete cached pages older than the Cache Lifetime.
+     *
+     * The lifetime used to be checked only when a request reached PHP (the
+     * drop-in or maybe_serve_cache()). In .htaccess mode the web server hands
+     * guests the file without PHP and its rules can only test that the file
+     * exists, so a guest page was never expired: a WooCommerce store kept
+     * showing a finished sale's prices to logged-out customers while the
+     * logged-in copy, served through PHP, was fresh. This runs on WP-Cron in
+     * every mode, like WP Rocket's lifespan purge, but every 5–60 minutes
+     * instead of once per lifespan.
+     *
+     * Only page files inside this site's host folders are considered; when
+     * one variant is expired its gzip twin goes with it, so the server can
+     * never fall back to an old compressed copy.
+     *
+     * @return int Files removed.
+     */
+    public static function expire_sweep() {
+        $ttl = self::is_enabled() ? self::expire_ttl() : 0;
+        if ( $ttl <= 0 ) {
+            self::maybe_schedule_expire();
+            return 0;
+        }
+        if ( '' === self::$root_path ) {
+            self::setup_paths();
+        }
+
+        $cutoff = time() - $ttl;
+        $stop   = microtime( true ) + (float) apply_filters( 'easyopt_cache_expire_seconds', 20 );
+
+        $hosts = array();
+        foreach ( array_merge( array( (string) wp_parse_url( home_url(), PHP_URL_HOST ) ), self::known_cache_hosts() ) as $h ) {
+            $h = strtolower( preg_replace( '/[^a-z0-9.\-]/i', '', (string) $h ) );
+            if ( '' === $h ) {
+                continue;
+            }
+            $bare           = preg_replace( '/^www\./', '', $h );
+            $hosts[ $bare ] = true;
+            $hosts[ 'www.' . $bare ] = true;
+        }
+
+        $deleted = 0;
+        $dirs    = array();
+        $timeout = false;
+        foreach ( array_keys( $hosts ) as $host ) {
+            $root = self::$root_path . $host;
+            if ( ! is_dir( $root ) ) {
+                continue;
+            }
+            $expired = array();
+            try {
+                $it = new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $root, FilesystemIterator::SKIP_DOTS ) );
+                foreach ( $it as $f ) {
+                    if ( microtime( true ) > $stop ) {
+                        $timeout = true;
+                        break;
+                    }
+                    if ( ! $f->isFile() ) {
+                        continue;
+                    }
+                    $name = $f->getFilename();
+                    if ( ! preg_match( '/^index(?:-[a-z0-9_\-]+)*\.html(?:_gzip)?$/i', $name ) ) {
+                        continue;
+                    }
+                    if ( (int) $f->getMTime() < $cutoff ) {
+                        $expired[] = $f->getPath() . '/' . preg_replace( '/_gzip$/', '', $name );
+                    }
+                }
+            } catch ( \Throwable $e ) {
+                // An unreadable folder: delete what was found so far.
+            }
+            foreach ( array_unique( $expired ) as $file ) {
+                foreach ( array( $file, $file . '_gzip' ) as $one ) {
+                    if ( is_file( $one ) && @unlink( $one ) ) {
+                        $deleted++;
+                        $dirs[ dirname( $one ) ] = true;
+                    }
+                }
+            }
+            if ( $timeout ) {
+                break;
+            }
+        }
+
+        if ( $deleted > 0 ) {
+            // Same counter rule as the lazy expiry: one page less only when
+            // no variant of it is left.
+            if ( class_exists( 'EasyOpt_Cache_Counter' ) ) {
+                foreach ( array_keys( $dirs ) as $dir ) {
+                    if ( ! glob( $dir . '/index*.html*' ) ) {
+                        EasyOpt_Cache_Counter::decrement();
+                    }
+                }
+            }
+            delete_transient( 'easyopt_cache_stats' );
+            if ( class_exists( 'EasyOpt_Debug_Log' ) ) {
+                EasyOpt_Debug_Log::info( 'cache', sprintf(
+                    'Cache Lifetime: removed %d cached file(s) older than %s%s.',
+                    $deleted,
+                    human_time_diff( 0, $ttl ),
+                    $timeout ? ' (stopped at the time limit; the next run continues)' : ''
+                ) );
+            }
         }
         return $deleted;
     }

@@ -1064,6 +1064,30 @@ class EasyOpt_CDN_Cloud {
 	}
 
 
+	/** (2.8.2) What connect changed: key => array( 'was' => …, 'set' => … ). */
+	const FORCED_OPTION = 'easyopt_cloud_forced';
+
+	/**
+	 * (2.8.2) The settings connect switched on that are still as it left them.
+	 *
+	 * @return string[] Setting keys.
+	 */
+	public static function forced_settings() {
+		$snap = get_option( self::FORCED_OPTION );
+		if ( ! is_array( $snap ) || ! $snap ) {
+			return array();
+		}
+		$now = EasyOpt_Config::get_all();
+		$out = array();
+		foreach ( $snap as $k => $pair ) {
+			if ( is_array( $pair ) && array_key_exists( 'was', $pair ) && array_key_exists( 'set', $pair )
+				&& isset( $now[ $k ] ) && (string) $now[ $k ] === (string) $pair['set'] ) {
+				$out[] = $k;
+			}
+		}
+		return $out;
+	}
+
 	/** Disconnect: release the site, wipe local state, restore origins. */
 	public static function disconnect() {
 		if ( self::is_connected() ) {
@@ -1084,6 +1108,15 @@ class EasyOpt_CDN_Cloud {
 		foreach ( array( 'cloud_account', 'cloud_token', 'cloud_endpoint', 'cloud_plan', 'cloud_key', 'cloud_salt', 'cloud_license_key', 'cloud_fingerprint', 'cloud_activation_id' ) as $k ) {
 			$wipe[ 'easyopt_' . $k ] = '';
 		}
+		// (2.8.2) Put back what connect changed. Only a setting that is still
+		// exactly as connect left it: one the owner has changed since is theirs.
+		// Before this, an ex-trial site kept Delay JS (jQuery included) and
+		// Remove Unused CSS switched on although nobody had chosen them.
+		$snap = get_option( self::FORCED_OPTION );
+		foreach ( self::forced_settings() as $k ) {
+			$wipe[ $k ] = $snap[ $k ]['was'];
+		}
+		delete_option( self::FORCED_OPTION );
 		EasyOpt_Config::update_many( $wipe );
 		delete_option( self::MAP_OPTION );
 		delete_transient( 'easyopt_cloud_usage' );

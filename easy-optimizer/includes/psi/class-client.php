@@ -123,6 +123,63 @@ final class Client {
         }
     }
 
+    /** (2.8.2) { connected_at, before: { mobile, desktop } } for the Cloud tab. */
+    const OPT_CLOUD = 'easyopt_psi_cloud';
+
+    /**
+     * (2.8.2) Cloud was just connected. Keep the scores on record as "before"
+     * and test again in 30 minutes, once the caches have been rebuilt.
+     *
+     * The test is not run here: the settings change in this same request, so
+     * it would measure a half-switched site. Nothing is scheduled for a site
+     * that has never used the speed test (its first run must be the owner's).
+     */
+    public static function on_cloud_connected() {
+        $all    = get_option( self::OPT_RESULTS, array() );
+        $before = array();
+        foreach ( array( 'mobile', 'desktop' ) as $dev ) {
+            foreach ( array( 'after', 'before' ) as $phase ) {
+                if ( isset( $all[ $dev ][ $phase ]['score'] ) ) {
+                    $before[ $dev ] = (int) $all[ $dev ][ $phase ]['score'];
+                    break;
+                }
+            }
+        }
+        update_option( self::OPT_CLOUD, array( 'connected_at' => time(), 'before' => $before ), false );
+
+        if ( '' === self::own_key() && ! self::is_registered() ) {
+            return;
+        }
+        wp_clear_scheduled_hook( self::JOB_HOOK . '_first_after' );
+        wp_schedule_single_event( time() + 30 * MINUTE_IN_SECONDS, self::JOB_HOOK . '_first_after' );
+    }
+
+    /**
+     * (2.8.2) Scores before and after Cloud was connected, or null.
+     *
+     * @return array|null { connected_at:int, before:array, after:array, pending:bool }
+     */
+    public static function cloud_scores() {
+        $c = get_option( self::OPT_CLOUD );
+        if ( ! is_array( $c ) || empty( $c['connected_at'] ) ) {
+            return null;
+        }
+        $all   = get_option( self::OPT_RESULTS, array() );
+        $after = array();
+        foreach ( array( 'mobile', 'desktop' ) as $dev ) {
+            if ( isset( $all[ $dev ]['after']['score'], $all[ $dev ]['after']['tested_at'] )
+                && (int) $all[ $dev ]['after']['tested_at'] > (int) $c['connected_at'] ) {
+                $after[ $dev ] = (int) $all[ $dev ]['after']['score'];
+            }
+        }
+        return array(
+            'connected_at' => (int) $c['connected_at'],
+            'before'       => isset( $c['before'] ) && is_array( $c['before'] ) ? $c['before'] : array(),
+            'after'        => $after,
+            'pending'      => ! $after && (bool) wp_next_scheduled( self::JOB_HOOK . '_first_after' ),
+        );
+    }
+
     /** Cron: the once-only post-preset "after" run. */
     public static function run_first_after() {
         if ( self::job_running() ) {
