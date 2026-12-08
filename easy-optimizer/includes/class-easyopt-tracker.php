@@ -215,7 +215,8 @@ class EasyOpt_Tracker {
 
     /** Wizard finished — {preset, smartimg_taken}. */
     public static function wizard_completed( $preset ) {
-        $taken = ( class_exists( 'EasyOpt_Config' ) && 1 === (int) EasyOpt_Config::get( 'fluxcdn_verified', 0 ) ) ? 1 : 0;
+        // (2.8.2) Read the Cloud connection; fluxcdn_verified was the retired v2.5 CDN's flag.
+        $taken = ( class_exists( 'EasyOpt_CDN_Cloud' ) && EasyOpt_CDN_Cloud::is_connected() ) ? 1 : 0;
         self::send( 'wizard_completed', array(
             'preset'         => sanitize_key( $preset ),
             'smartimg_taken' => $taken,
@@ -521,8 +522,8 @@ class EasyOpt_Tracker {
      * The tracker has always had an is_pro column and Easy Optimizer never
      * populated it, so every EO row defaulted to 0 and the server's "Pro"
      * count was structurally always zero — on the one plugin that actually
-     * sells. A Trial and a grandfathered Free Plan are both connected but
-     * unpaid, which is exactly what is_unpaid() answers.
+     * sells. (2.8.2) A Freemius trial is stored under its paid plan name, so
+     * a running trial clock is checked too; it counted as Pro before.
      *
      * @return int 1 when connected on a paid plan, else 0.
      */
@@ -533,7 +534,7 @@ class EasyOpt_Tracker {
         if ( ! EasyOpt_CDN_Cloud::is_connected() ) {
             return 0;
         }
-        return EasyOpt_CDN_Cloud::is_unpaid() ? 0 : 1;
+        return ( EasyOpt_CDN_Cloud::is_unpaid() || EasyOpt_CDN_Cloud::trial_days_left() > 0 ) ? 0 : 1;
     }
 
     public static function send( $event, $meta = array() ) {

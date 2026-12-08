@@ -2,17 +2,18 @@
 /**
  * FluxPress Adaptive Images — v3 REST routes.
  *
- * NEW FILE. Registers its own routes on the existing easyopt/v1 namespace
- * rather than editing class-easyopt-rest-dashboard.php, so the legacy
- * /fluxcdn/* routes are untouched and keep serving v2.5 connections.
+ * Registers its own routes on the existing easyopt/v1 namespace.
+ * (2.8.2) The email signup and key resend of the retired Free Plan are gone,
+ * and so are the v2.5 /fluxcdn/* routes.
  *
  *   POST /easyopt/v1/cloud/analyze      no account — the proof
- *   POST /easyopt/v1/cloud/signup       email only
  *   POST /easyopt/v1/cloud/connect      paste an existing licence key
  *   POST /easyopt/v1/cloud/disconnect
  *   GET  /easyopt/v1/cloud/usage
  *   POST /easyopt/v1/cloud/upgrade
  *   POST /easyopt/v1/cloud/trial-started  remember a trial awaiting its key
+ *   POST /easyopt/v1/cloud/claim          (2.9.0) connect that trial, no paste
+ *   POST /easyopt/v1/cloud/event          (2.9.0) funnel steps seen in the panel
  *
  * Every route requires manage_options — these are wp-admin actions, not
  * public endpoints.
@@ -44,10 +45,7 @@ class EasyOpt_REST_Cloud {
 	public static function register() {
 		add_action( 'rest_api_init', array( __CLASS__, 'routes' ) );
 
-		// Cloud upkeep: refresh usage, re-sign a stale map. Deliberately
-		// NOT hooked into the legacy easyopt_fluxcdn_admin_maintenance
-		// block — that one returns early unless a v2.5 licence key exists,
-		// so a cloud-only site would never be maintained.
+		// Cloud upkeep: refresh usage.
 		//
 		// (2.6.1) The refresh no longer blocks wp-admin.
 		//
@@ -157,13 +155,14 @@ class EasyOpt_REST_Cloud {
 		);
 		foreach ( array(
 			'analyze'    => 'analyze',
-			'signup'     => 'signup',
 			'connect'    => 'connect',
 			'disconnect' => 'disconnect',
 			'upgrade'    => 'upgrade',
 			'refresh'    => 'refresh',
-			'resend'     => 'resend',
 			'trial-started' => 'trial_started',
+			'claim'      => 'claim',
+			'baseline'   => 'baseline',
+			'event'      => 'event',
 		) as $route => $fn ) {
 			register_rest_route( self::NS, '/cloud/' . $route, array(
 				'methods'  => 'POST',
@@ -181,6 +180,27 @@ class EasyOpt_REST_Cloud {
 		if ( class_exists( 'EasyOpt_Tracker' ) ) {
 			EasyOpt_Tracker::send( $event, $meta );
 		}
+	}
+
+	/**
+	 * (2.9.0) Funnel steps only the panel sees: the Cloud page shown to a site
+	 * that is not connected, and "Try It Free" pressed. Before this the trial
+	 * button sent nothing, so the funnel report only covered the older
+	 * "Analyze my images" path. Named one by one so the telemetry contract
+	 * probe can read them.
+	 */
+	public static function event( WP_REST_Request $req ) {
+		switch ( sanitize_key( (string) $req->get_param( 'event' ) ) ) {
+			case 'cloud_viewed':
+				self::track( 'cloud_viewed' );
+				break;
+			case 'trial_clicked':
+				self::track( 'trial_clicked' );
+				break;
+			default:
+				return rest_ensure_response( array( 'success' => false ) );
+		}
+		return rest_ensure_response( array( 'success' => true ) );
 	}
 
 	/* ─────────────────────────────────────────────
@@ -271,9 +291,6 @@ class EasyOpt_REST_Cloud {
 				'rows'     => array(),
 				'note'     => $note,
 				'leg'      => self::$measure_fail,
-				'email'    => get_option( 'admin_email' ),
-				'free_image_cap' => isset( $body['free_image_cap'] ) ? (int) $body['free_image_cap'] : 0,
-				'free_quota_gb'  => isset( $body['free_quota_gb'] ) ? (int) $body['free_quota_gb'] : 0,
 			) );
 		}
 
@@ -315,9 +332,6 @@ class EasyOpt_REST_Cloud {
 			// Without this "we found 2 images" is indistinguishable from a
 			// broken plugin.
 			'skipped_local' => get_option( 'easyopt_cloud_skipped', array() ),
-			'email'   => get_option( 'admin_email' ),
-			'free_image_cap' => isset( $body['free_image_cap'] ) ? (int) $body['free_image_cap'] : 0,
-			'free_quota_gb'  => isset( $body['free_quota_gb'] ) ? (int) $body['free_quota_gb'] : 0,
 		) );
 	}
 
@@ -374,7 +388,7 @@ class EasyOpt_REST_Cloud {
 		// keeps working even if the path shape ever changes.
 		if ( ! $ours ) {
 			$host = strtolower( (string) wp_parse_url( $url, PHP_URL_HOST ) );
-			foreach ( array( 'cloud_endpoint', 'fluxcdn_endpoint' ) as $k ) {
+			foreach ( array( 'cloud_endpoint' ) as $k ) {
 				$e = (string) EasyOpt_Config::get( $k, '' );
 				if ( '' !== $e && $host === strtolower( (string) wp_parse_url( $e, PHP_URL_HOST ) ) ) {
 					$ours = true;
@@ -404,7 +418,7 @@ class EasyOpt_REST_Cloud {
 	 * uploads/elementor/css/post-N.css, referenced by a <link>. The homepage
 	 * HTML therefore never contains the hero background at all. This fetches
 	 * those stylesheets (bounded, same-origin only) and extracts their
-	 * background url()s so the LCP hero can enter the free sign map.
+	 * background url()s so the LCP hero is measured too.
 	 *
 	 * Scoped tightly: only same-origin CSS under the uploads or theme dirs,
 	 * at most a handful of files, short timeout. A homepage that references no
@@ -507,7 +521,7 @@ class EasyOpt_REST_Cloud {
 			// (2.6.1) Elementor (and similar builders) default to writing
 			// backgrounds into EXTERNAL CSS files, not the HTML — so the hero
 			// background, usually the LCP element, is invisible to every scan
-			// above and never entered the free map. Fetch the linked builder
+			// above and were never measured. Fetch the linked builder
 			// CSS the homepage references and pull backgrounds out of it too,
 			// so free actually signs the image that decides LCP.
 			foreach ( self::builder_css_backgrounds( $html ) as $u ) {
@@ -780,7 +794,9 @@ class EasyOpt_REST_Cloud {
 			// Content-Length header, which proxies and compression rewrite.
 			$out[ $key ] = ( 200 === $code && is_string( $body ) ) ? strlen( $body ) : 0;
 			curl_multi_remove_handle( $mh, $ch );
-			curl_close( $ch );
+			if ( PHP_VERSION_ID < 80000 ) { // A no-op since PHP 8.0, deprecated in 8.5.
+				curl_close( $ch );
+			}
 		}
 		curl_multi_close( $mh );
 		return $out;
@@ -802,115 +818,6 @@ class EasyOpt_REST_Cloud {
 	}
 
 	/* ─────────────────────────────────────────────
-	 *  Signup
-	 * ───────────────────────────────────────────── */
-
-	public static function signup( WP_REST_Request $req ) {
-		$email = sanitize_email( (string) $req->get_param( 'email' ) );
-		if ( ! is_email( $email ) ) {
-			return rest_ensure_response( array(
-				'success' => false,
-				'code'    => 'invalid_email',
-				'message' => __( 'Please enter a valid email address.', 'easy-optimizer' ),
-			) );
-		}
-		self::track( 'email_submitted' );
-
-		$resp = wp_remote_post(
-			apply_filters( 'easyopt_cloud_api', EasyOpt_CDN_Cloud::API ) . 'signup',
-			array(
-				'timeout' => 25,
-				'headers' => array( 'Content-Type' => 'application/json' ),
-				'body'    => wp_json_encode( array(
-					'email'        => $email,
-					'site'         => esc_url_raw( get_site_url() ),
-					'install_hash' => EasyOpt_CDN_Cloud::install_hash(),
-				) ),
-			)
-		);
-		$body = is_wp_error( $resp ) ? null : json_decode( wp_remote_retrieve_body( $resp ), true );
-
-		if ( ! is_array( $body ) || empty( $body['ok'] ) ) {
-			$code = is_array( $body ) && ! empty( $body['code'] ) ? (string) $body['code'] : 'failed';
-			self::track( 'signup_failed', array( 'reason' => $code ) );
-			return rest_ensure_response( array(
-				'success' => false,
-				'code'    => $code,
-				'message' => is_array( $body ) && ! empty( $body['message'] )
-					? (string) $body['message']
-					: __( 'We could not create your account just now. Please try again in a moment.', 'easy-optimizer' ),
-				// Never dead-end. The server tells us where to send them —
-				// hardcoding a path here produced a 404, because only the
-				// operator knows which pages actually exist.
-				'fallback_url' => is_array( $body ) && ! empty( $body['fallback_url'] )
-					? esc_url_raw( (string) $body['fallback_url'] )
-					: '',
-				// (2.6.1) On email_registered the server offers upgrading to
-				// Pro as an alternative to reconnecting; pass its URL through
-				// so the panel can render it as a link.
-				'pricing_url' => is_array( $body ) && ! empty( $body['pricing_url'] )
-					? esc_url_raw( (string) $body['pricing_url'] )
-					: '',
-			) );
-		}
-
-		// The service decides the Plan, not us. Hardcoding 'free' here meant
-		// a Trial Account was stored as a Free Plan, so the panel showed
-		// Free-Plan copy and the Trial countdown never appeared.
-		$plan = (string) ( $body['plan'] ?? 'trial' );
-		self::store_account( $body, $plan );
-		self::track( 'account_created', array( 'plan' => $plan ) );
-
-		// Sign this site's images immediately so the first page load after
-		// signup is already optimized rather than waiting for a cron tick.
-		EasyOpt_CDN_Cloud::map_refresh( EasyOpt_CDN_Cloud::collect_originals() );
-
-		return rest_ensure_response( array(
-			'success'     => true,
-			'account'     => (string) $body['account'],
-			'token'       => (string) $body['token'],
-			'plan'        => $plan,
-			'quota_bytes' => (int) ( $body['quota_bytes'] ?? 0 ),
-			'image_cap'   => (int) ( $body['image_cap'] ?? 0 ),
-			'trial_days_left' => (int) ( $body['trial_days_left'] ?? 0 ),
-			'message'     => __( 'Your images are live. Nothing else to set up.', 'easy-optimizer' ),
-		) );
-	}
-
-	/**
-	 * Ask the service to email this address its account key again.
-	 *
-	 * "This email already has an account" was previously a dead end — the
-	 * stored token is hashed, so nobody, including us, can look the original
-	 * back up. The service mints a fresh one and emails it.
-	 */
-	public static function resend( WP_REST_Request $req ) {
-		$email = sanitize_email( (string) $req->get_param( 'email' ) );
-		if ( ! is_email( $email ) ) {
-			return rest_ensure_response( array(
-				'success' => false,
-				'message' => __( 'Please enter a valid email address.', 'easy-optimizer' ),
-			) );
-		}
-		$resp = wp_remote_post(
-			apply_filters( 'easyopt_cloud_api', EasyOpt_CDN_Cloud::API ) . 'resend',
-			array(
-				'timeout' => 20,
-				'headers' => array( 'Content-Type' => 'application/json' ),
-				'body'    => wp_json_encode( array( 'email' => $email ) ),
-			)
-		);
-		$body = is_wp_error( $resp ) ? null : json_decode( wp_remote_retrieve_body( $resp ), true );
-
-		return rest_ensure_response( array(
-			'success' => is_array( $body ) && ! empty( $body['ok'] ),
-			'message' => is_array( $body ) && ! empty( $body['message'] )
-				? (string) $body['message']
-				: __( 'Could not reach the service. Please try again.', 'easy-optimizer' ),
-		) );
-	}
-
-	/* ─────────────────────────────────────────────
 	 *  Trial started, key not pasted yet
 	 * ───────────────────────────────────────────── */
 
@@ -927,13 +834,117 @@ class EasyOpt_REST_Cloud {
 	public static function trial_started( WP_REST_Request $req ) {
 		$email = sanitize_email( (string) $req->get_param( 'email' ) );
 		update_option( self::PENDING_OPTION, array(
-			'email' => is_email( $email ) ? $email : '',
-			'at'    => time(),
+			'email'      => is_email( $email ) ? $email : '',
+			'at'         => time(),
+			// (2.9.0) Who Freemius says bought it, for claim().
+			'user_id'    => preg_replace( '/\D/', '', (string) $req->get_param( 'user_id' ) ),
+			'license_id' => preg_replace( '/\D/', '', (string) $req->get_param( 'license_id' ) ),
 		), false );
-		return rest_ensure_response( array(
-			'success'       => true,
+		self::track( 'trial_completed' );
+
+		// (2.9.0) Fetch the key now, but connect only after one speed test of
+		// the site as it is, when there is no recent score: the trial mails
+		// show the customer their own before and after.
+		$got = self::claim_key();
+		if ( '' !== $got['key'] && class_exists( '\\EasyOpt\\Psi\\Client' ) && \EasyOpt\Psi\Client::baseline_needed() ) {
+			$p        = get_option( self::PENDING_OPTION );
+			$p['key'] = $got['key'];
+			update_option( self::PENDING_OPTION, $p, false );
+			return rest_ensure_response( array(
+				'success'       => true,
+				'connected'     => false,
+				'retry'         => false,
+				'baseline'      => true,
+				'trial_pending' => self::trial_pending(),
+			) );
+		}
+		return self::claim( $got );
+	}
+
+	/**
+	 * (2.9.0) One mobile test of the site before Cloud switches on. The panel
+	 * calls claim() next whatever this answers.
+	 */
+	public static function baseline() {
+		@set_time_limit( 150 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors
+		$score = class_exists( '\\EasyOpt\\Psi\\Client' ) ? \EasyOpt\Psi\Client::run_cloud_baseline() : null;
+		return rest_ensure_response( array( 'success' => true, 'score' => $score ) );
+	}
+
+	/**
+	 * (2.9.0) Connect the pending trial without the customer pasting its key.
+	 *
+	 * The service checks the buyer against Freemius and hands back the key of
+	 * that fresh, never-used licence; it then goes through the same connect
+	 * as a pasted key. Anything short of that leaves the paste step in place,
+	 * with the service's reason. 'retry' tells the panel the licensing side
+	 * was only slow, so asking again in a few seconds can still work.
+	 */
+	public static function claim( $got = null ) {
+		$base = array( 'success' => true, 'connected' => false, 'retry' => false );
+		if ( EasyOpt_CDN_Cloud::is_connected() ) {
+			return rest_ensure_response( array_merge( $base, array( 'connected' => true ) ) );
+		}
+		$p = get_option( self::PENDING_OPTION );
+		if ( ! is_array( $got ) ) {
+			// (2.9.0) Kept from trial_started() while the speed test ran.
+			$got = is_array( $p ) && self::key_shape_ok( (string) ( $p['key'] ?? '' ) )
+				? array( 'key' => (string) $p['key'], 'code' => '', 'message' => '' )
+				: self::claim_key();
+		}
+
+		if ( '' === $got['key'] ) {
+			return rest_ensure_response( $base + array(
+				'retry'         => in_array( $got['code'], array( 'not_ready', 'unreachable' ), true ),
+				'code'          => $got['code'],
+				'message'       => $got['message'],
+				'trial_pending' => self::trial_pending(),
+			) );
+		}
+
+		$r = self::connect_key( $got['key'], 'trial_claim' );
+		return rest_ensure_response( array_merge( $base, array(
+			'connected'     => ! empty( $r['success'] ),
+			'message'       => (string) ( $r['message'] ?? '' ),
 			'trial_pending' => self::trial_pending(),
-		) );
+		) ) );
+	}
+
+	/**
+	 * Ask the service for the pending trial's key.
+	 *
+	 * @return array { key: string ('' when none), code: string, message: string }
+	 */
+	private static function claim_key() {
+		$p = get_option( self::PENDING_OPTION );
+		if ( ! is_array( $p ) || empty( $p['user_id'] ) || empty( $p['email'] ) ) {
+			return array( 'key' => '', 'code' => 'no_trial', 'message' => '' );
+		}
+
+		$resp = wp_remote_post(
+			apply_filters( 'easyopt_cloud_api', EasyOpt_CDN_Cloud::API ) . 'claim',
+			array(
+				'timeout' => 25,
+				'headers' => array( 'Content-Type' => 'application/json' ),
+				'body'    => wp_json_encode( array(
+					'user_id'      => (string) $p['user_id'],
+					'license_id'   => (string) ( $p['license_id'] ?? '' ),
+					'email'        => (string) $p['email'],
+					'site'         => esc_url_raw( get_site_url() ),
+					'install_hash' => EasyOpt_CDN_Cloud::install_hash(),
+				) ),
+			)
+		);
+		$body = is_wp_error( $resp ) ? null : json_decode( wp_remote_retrieve_body( $resp ), true );
+		$key  = is_array( $body ) && ! empty( $body['ok'] ) ? (string) ( $body['license_key'] ?? '' ) : '';
+		if ( self::key_shape_ok( $key ) ) {
+			return array( 'key' => $key, 'code' => '', 'message' => '' );
+		}
+		return array(
+			'key'     => '',
+			'code'    => is_array( $body ) && ! empty( $body['code'] ) ? (string) $body['code'] : 'unreachable',
+			'message' => is_array( $body ) && ! empty( $body['message'] ) ? (string) $body['message'] : '',
+		);
 	}
 
 	/** The pending trial, or null when connected, never started or too old. */
@@ -958,12 +969,13 @@ class EasyOpt_REST_Cloud {
 
 	/**
 	 * (2.7.4) Does a pasted key look like one the service issues? A licence key
-	 * is "sk_" plus 29 printable characters (32 in all); an account key from the
-	 * retired email signup starts with fpfree_. Mirrors fxv3_key_shape_ok() on
-	 * the service, so a mis-paste is answered here, at once, in plain words.
+	 * is "sk_" plus 29 printable characters (32 in all). Mirrors
+	 * fxv3_key_shape_ok() on the service, so a mis-paste is answered here, at
+	 * once, in plain words. (2.8.2) The fpfree_ account key of the retired
+	 * email signup is no longer accepted.
 	 */
 	public static function key_shape_ok( $key ) {
-		return (bool) preg_match( '/^(sk_[\x21-\x7e]{29}|fpfree_[A-Za-z0-9_\-]{8,})$/', (string) $key );
+		return (bool) preg_match( '/^sk_[\x21-\x7e]{29}$/', (string) $key );
 	}
 
 	public static function connect( WP_REST_Request $req ) {
@@ -986,7 +998,17 @@ class EasyOpt_REST_Cloud {
 				'message' => __( 'That doesn\'t look like a license key. License keys are 32 characters long and start with sk_ — copy the whole key from your trial or purchase email.', 'easy-optimizer' ),
 			) );
 		}
-		self::track( 'connect_attempted', array( 'mode' => 'license' ) );
+		return rest_ensure_response( self::connect_key( $key, 'license' ) );
+	}
+
+	/**
+	 * Connect a well-formed licence key: pasted, or (2.9.0) claimed for a
+	 * trial just started in the panel ($mode 'trial_claim').
+	 *
+	 * @return array { success, code?, plan?, message }
+	 */
+	private static function connect_key( $key, $mode ) {
+		self::track( 'connect_attempted', array( 'mode' => $mode ) );
 
 		$resp = wp_remote_post(
 			apply_filters( 'easyopt_cloud_api', EasyOpt_CDN_Cloud::API ) . 'connect',
@@ -1005,7 +1027,7 @@ class EasyOpt_REST_Cloud {
 		if ( ! is_array( $body ) || empty( $body['ok'] ) ) {
 			$code = is_array( $body ) && ! empty( $body['code'] ) ? (string) $body['code'] : ( is_wp_error( $resp ) ? 'unreachable' : 'failed' );
 			self::track( 'connect_failed', array( 'reason' => $code ) );
-			return rest_ensure_response( array(
+			return array(
 				'success' => false,
 				'code'    => $code,
 				'message' => is_array( $body ) && ! empty( $body['message'] )
@@ -1013,59 +1035,18 @@ class EasyOpt_REST_Cloud {
 					: ( is_wp_error( $resp )
 						? __( 'Couldn\'t reach Easy Optimizer Cloud from this server. Check the site can make outgoing connections, then try again.', 'easy-optimizer' )
 						: __( 'Couldn\'t connect that license key. Please try again in a minute.', 'easy-optimizer' ) ),
-			) );
+			);
 		}
 
 		self::store_account( $body, (string) ( $body['plan'] ?? 'single' ), $key );
-		self::track( 'connect_ok', array( 'plan' => (string) ( $body['plan'] ?? '' ) ) );
+		self::track( 'connect_ok', array( 'plan' => (string) ( $body['plan'] ?? '' ), 'mode' => $mode ) );
+		EasyOpt_CDN_Cloud::note_paid( (string) ( $body['plan'] ?? '' ), (int) ( $body['trial_ends_at'] ?? 0 ) );
 
-		return rest_ensure_response( array(
+		return array(
 			'success' => true,
 			'plan'    => (string) ( $body['plan'] ?? '' ),
 			'message' => __( 'Connected. Your images are being optimized.', 'easy-optimizer' ),
-		) );
-	}
-
-	/**
-	 * (2.7.4) Finish an upgrade bought from the panel.
-	 *
-	 * When the purchase lands, the service retires this site's Trial token
-	 * and parks the new licence for it. This site claims it with the retired
-	 * token plus its install hash — which only this site can produce — and
-	 * gets the paid credentials and the licence key back, as if the customer
-	 * had pasted the key. Called when /usage answers 'claim_pending'.
-	 *
-	 * @return bool True when the site is now on the paid plan.
-	 */
-	public static function claim_upgrade() {
-		$token = EasyOpt_CDN_Cloud::token();
-		if ( '' === $token || ! EasyOpt_CDN_Cloud::is_unpaid() ) {
-			return false;
-		}
-		$resp = wp_remote_post(
-			apply_filters( 'easyopt_cloud_api', EasyOpt_CDN_Cloud::API ) . 'connect',
-			array(
-				'timeout' => 25,
-				'headers' => array( 'Content-Type' => 'application/json' ),
-				'body'    => wp_json_encode( array(
-					'license_key'  => $token,
-					'site'         => esc_url_raw( get_site_url() ),
-					'install_hash' => EasyOpt_CDN_Cloud::install_hash(),
-				) ),
-			)
 		);
-		$body = is_wp_error( $resp ) ? null : json_decode( wp_remote_retrieve_body( $resp ), true );
-		$plan = is_array( $body ) ? (string) ( $body['plan'] ?? '' ) : '';
-		if ( ! is_array( $body ) || empty( $body['ok'] ) || empty( $body['license_key'] )
-			|| '' === $plan || in_array( $plan, array( 'trial', 'free' ), true ) ) {
-			return false;
-		}
-
-		self::store_account( $body, $plan, (string) $body['license_key'] );
-		// Paid signs locally on the same zone; the Trial's signed map is not needed.
-		delete_option( EasyOpt_CDN_Cloud::MAP_OPTION );
-		self::track( 'upgraded', array( 'plan' => $plan ) );
-		return true;
 	}
 
 	/**
@@ -1085,18 +1066,15 @@ class EasyOpt_REST_Cloud {
 			'easyopt_cloud_account'     => sanitize_key( (string) ( $body['account'] ?? '' ) ),
 			'easyopt_cloud_endpoint'    => esc_url_raw( (string) ( $body['endpoint'] ?? '' ) ),
 			'easyopt_cloud_plan'        => sanitize_key( $plan ),
-			'easyopt_cloud_token'       => (string) ( $body['token'] ?? '' ),
 			'easyopt_cloud_key'         => (string) ( $body['key'] ?? '' ),
 			'easyopt_cloud_salt'        => (string) ( $body['salt'] ?? '' ),
 			'easyopt_cloud_fingerprint' => esc_url_raw( get_site_url() ),
 			'easyopt_cloud_active'      => 1,
-			'easyopt_cloud_image_cap'   => (int) ( $body['image_cap'] ?? 0 ),
 			// (2.6.1) Proof that THIS site owns its seat. /v3/disconnect now
 			// requires it before it will release a host from a multi-site
 			// licence — otherwise any one site on the licence could strip
 			// another's delivery, and stripping the last one hands the whole
-			// Freemius seat back. Free plans have no install id and do not need
-			// one; their token already identifies a single site.
+			// Freemius seat back.
 			'easyopt_cloud_activation_id' => sanitize_text_field( (string) ( $body['activation_id'] ?? '' ) ),
 		);
 		if ( null !== $license_key ) {
@@ -1128,7 +1106,7 @@ class EasyOpt_REST_Cloud {
 			'easyopt_unused_css'              => 1,        // Unused CSS…
 			'easyopt_unused_css_behavior'     => 'delayed', // …delayed (not async/remove)
 			'easyopt_cloud_unused_css'        => 1,        // cloud (headless) Unused CSS
-			'easyopt_lazyload_fonts'          => 1,        // Smart Lazyload Fonts
+			'easyopt_cloud_css_mode'          => 'remove', // (2.9.0) …in Remove mode. Smart Lazyload Fonts is no longer forced: it does nothing while Smart CSS is on.
 			'easyopt_lcp_preload'             => 1,        // (2.7.2) LCP preload — a fresh install's wizard baseline leaves it 0
 		);
 		// (2.7.4) ONE save. Each Config::set() was its own option write plus a
@@ -1148,14 +1126,20 @@ class EasyOpt_REST_Cloud {
 			}
 			update_option( EasyOpt_CDN_Cloud::FORCED_OPTION, $snap, false );
 		}
-		// (2.8.2) Note the PageSpeed score on record and test again in 30
-		// minutes, so the Cloud tab can show before and after.
-		if ( ! EasyOpt_CDN_Cloud::is_connected() && class_exists( '\\EasyOpt\\Psi\\Client' ) ) {
+		// (2.8.2) Note the PageSpeed score on record as "before". (2.9.0) The
+		// "after" is the first Pro test, below.
+		$was_connected = EasyOpt_CDN_Cloud::is_connected();
+		if ( ! $was_connected && class_exists( '\\EasyOpt\\Psi\\Client' ) ) {
 			\EasyOpt\Psi\Client::on_cloud_connected();
 		}
 
 		EasyOpt_Config::update_many( $save + $force );
 		delete_transient( 'easyopt_cloud_maint' );
+
+		// (2.9.0) Speed Report: Pro's first test (day 0) runs at the next sync, in 40 seconds.
+		if ( ! $was_connected && class_exists( 'EasyOpt_Speed_Report' ) ) {
+			EasyOpt_Speed_Report::on_connected();
+		}
 
 		// (2.6.1) PRIME THE USAGE CACHE from the connect response.
 		//
@@ -1196,21 +1180,6 @@ class EasyOpt_REST_Cloud {
 		// config. Font beacon measurements are kept — they describe the page,
 		// not the settings.
 		EasyOpt_CDN_Cloud::flush_generated();
-
-		// (2.6.1) SIGN THE FREE MAP NOW, don't wait for maintain().
-		//
-		// Free delivery is a lookup against the signed map, and the map is
-		// built by maintain() — which is admin/cron-only and throttled 15 min.
-		// So a freshly connected free site sat at "0 of 50 images optimized"
-		// until an admin happened to reload a page a quarter-hour later, with
-		// nothing on screen to say it was working. Signing the homepage set
-		// here means the map, the image count and delivery are all live the
-		// instant the user connects. Paid signs locally and needs no map, so
-		// this is free-only.
-		if ( class_exists( 'EasyOpt_CDN_Cloud' ) && EasyOpt_CDN_Cloud::is_unpaid()
-			&& method_exists( 'EasyOpt_CDN_Cloud', 'map_refresh' ) ) {
-			EasyOpt_CDN_Cloud::map_refresh( EasyOpt_CDN_Cloud::collect_originals() );
-		}
 	}
 
 	/* ─────────────────────────────────────────────
@@ -1224,7 +1193,6 @@ class EasyOpt_REST_Cloud {
 	public static function usage( $req = null ) {
 		$force = ( $req instanceof WP_REST_Request ) && (bool) $req->get_param( 'force' );
 		$u     = EasyOpt_CDN_Cloud::usage( $force );
-		$map   = EasyOpt_CDN_Cloud::map();
 
 		return rest_ensure_response( array(
 			'connected'   => EasyOpt_CDN_Cloud::is_connected(),
@@ -1232,13 +1200,14 @@ class EasyOpt_REST_Cloud {
 			'plan'        => EasyOpt_CDN_Cloud::plan(),
 			'account'     => EasyOpt_CDN_Cloud::account(),
 			'usage'       => is_array( $u ) ? $u : null,
-			'images_live' => is_array( $map['urls'] ) ? count( $map['urls'] ) : 0,
 			'analysis'    => get_option( 'easyopt_cloud_analysis' ) ?: null,
 			'trial_pending' => self::trial_pending(),
 			// (2.8.2) Settings Cloud switched on that are still on, and the
 			// PageSpeed score before and after connecting.
 			'forced'      => EasyOpt_CDN_Cloud::forced_settings(),
 			'scores'      => class_exists( '\\EasyOpt\\Psi\\Client' ) ? \EasyOpt\Psi\Client::cloud_scores() : null,
+			// (2.9.0) Pages with Cloud CSS built, for the Pro tab.
+			'css_pages'   => class_exists( 'EasyOpt_Cloud_CSS' ) ? EasyOpt_Cloud_CSS::page_count() : 0,
 		) );
 	}
 
@@ -1265,11 +1234,9 @@ class EasyOpt_REST_Cloud {
 	 */
 	public static function upgrade( WP_REST_Request $req ) {
 		$plan = sanitize_key( (string) $req->get_param( 'plan' ) );
-		// (2.7.4) A Freemius trial connects with its licence key and has no
-		// token; the service upgrades that licence in place.
-		$auth = EasyOpt_CDN_Cloud::is_unpaid()
-			? array( 'token' => EasyOpt_CDN_Cloud::token() )
-			: array( 'license_key' => (string) EasyOpt_Config::get( 'cloud_license_key', '' ) );
+		// (2.7.4) A Freemius trial connects with its licence key; the service
+		// upgrades that licence in place.
+		$auth = array( 'license_key' => (string) EasyOpt_Config::get( 'cloud_license_key', '' ) );
 		$resp = wp_remote_post(
 			apply_filters( 'easyopt_cloud_api', EasyOpt_CDN_Cloud::API ) . 'upgrade',
 			array(
@@ -1305,42 +1272,12 @@ class EasyOpt_REST_Cloud {
 	 * Called by the panel after the checkout window closes.
 	 *
 	 * Re-reads entitlement from the control plane. If the webhook has landed
-	 * the plan is now paid, and the account switches to local signing on the
-	 * paid endpoint — so the stale free URL map is dropped.
+	 * the plan is now paid. (2.8.2) The reconnect that moved a token-based
+	 * Trial onto local signing went with the token path: every connected site
+	 * already signs locally, so a plan change needs only usage().
 	 */
-
 	public static function refresh() {
-		$u = EasyOpt_CDN_Cloud::usage( true );
-		// (2.7.4) Reconnect only when the service says this site moved from an
-		// unpaid plan to a paid one and it still holds the old credentials. This
-		// ran for every plan except 'free' — so the panel's 5-second post-checkout
-		// poll re-ran a whole connect (two licensing calls, a full cache clear,
-		// a preload restart) every tick for Trials and paid sites alike. A paid
-		// licence, including a Freemius trial converting, needs only usage().
-		$was_unpaid = in_array( (string) EasyOpt_Config::get( 'cloud_plan', '' ), array( 'trial', 'free' ), true );
-		if ( $was_unpaid && is_array( $u ) && ! empty( $u['plan'] ) && ! in_array( $u['plan'], array( 'trial', 'free' ), true )
-			&& '' !== (string) EasyOpt_Config::get( 'cloud_license_key', '' ) ) {
-			$c = wp_remote_post(
-				apply_filters( 'easyopt_cloud_api', EasyOpt_CDN_Cloud::API ) . 'connect',
-				array(
-					'timeout' => 20,
-					'headers' => array( 'Content-Type' => 'application/json' ),
-					'body'    => wp_json_encode( array(
-						'license_key'  => (string) EasyOpt_Config::get( 'cloud_license_key', '' ),
-						'site'         => esc_url_raw( get_site_url() ),
-						'install_hash' => EasyOpt_CDN_Cloud::install_hash(),
-					) ),
-				)
-			);
-			$cb = is_wp_error( $c ) ? null : json_decode( wp_remote_retrieve_body( $c ), true );
-			if ( is_array( $cb ) && ! empty( $cb['ok'] ) ) {
-				self::store_account( $cb, (string) ( $cb['plan'] ?? 'single' ) );
-				// Paid rides a different zone and signs locally, so the free
-				// map is both stale and unnecessary.
-				delete_option( EasyOpt_CDN_Cloud::MAP_OPTION );
-				self::track( 'upgraded', array( 'plan' => (string) ( $cb['plan'] ?? '' ) ) );
-			}
-		}
+		EasyOpt_CDN_Cloud::usage( true );
 		return self::usage();
 	}
 }

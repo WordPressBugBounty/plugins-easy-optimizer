@@ -212,7 +212,9 @@ class EasyOpt_Images_Capability {
                 // quality 52 is GD's own default; speed 6 likewise.
                 imageavif( $img, $tmp, 52, 6 );
             }
-            imagedestroy( $img );
+            if ( PHP_VERSION_ID < 80000 ) { // A no-op since PHP 8.0, deprecated in 8.5.
+                imagedestroy( $img );
+            }
 
             // The return value above is deliberately ignored — see class docblock.
             if ( file_exists( $tmp ) && filesize( $tmp ) > 0 ) {

@@ -80,7 +80,9 @@ trait EasyOpt_Cache_Htaccess_Trait {
         if ( $cache_dir_ok ) {
             $cache_content = (string) @file_get_contents( $cache_htaccess );
             if ( false !== strpos( $cache_content, 'ExpiresByType text/html' )
-              || false !== strpos( $cache_content, 'Accept-Encoding, User-Agent' ) ) {
+              || false !== strpos( $cache_content, 'Accept-Encoding, User-Agent' )
+              // (2.9.0) No charset for the plain .html copy yet.
+              || false === strpos( $cache_content, '<FilesMatch "\\.html$">' ) ) {
                 $cache_dir_ok = false;
             }
         }
@@ -453,6 +455,11 @@ trait EasyOpt_Cache_Htaccess_Trait {
         // static cache files only ever vary on Accept-Encoding.
         $r .= "    Header unset Vary\n";
         $r .= "    Header set Vary \"Accept-Encoding\"\n";
+        $r .= "  </FilesMatch>\n";
+        // (2.9.0) The plain copy needs its charset too: without one a browser
+        // that cannot find <meta charset> early reads the page as Windows-1252.
+        $r .= "  <FilesMatch \"\\.html$\">\n";
+        $r .= "    Header set Content-Type \"text/html; charset=UTF-8\"\n";
         $r .= "  </FilesMatch>\n";
         $r .= "  Header set X-Easy-Optimizer-Cache \"HIT-htaccess\"\n";
         // (2.5.5) `no-cache, must-revalidate` must apply to the cached HTML

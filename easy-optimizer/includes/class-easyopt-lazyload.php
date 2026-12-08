@@ -134,6 +134,8 @@ class EasyOpt_LazyLoad {
         $exclude_values = (string) EasyOpt_Config::get( 'lazyload_exclude', '' );
         $exclude_first  = absint( EasyOpt_Config::get( 'lazyload_exclude_first', 2 ) );
         $exclude_lines  = self::parse_exclude_lines( $exclude_values );
+        // (2.9.0) Iframes and videos have their own list.
+        $frame_lines    = self::parse_exclude_lines( (string) EasyOpt_Config::get( 'lazyload_exclude_frames', '' ) );
         $yt_facade      = (int) EasyOpt_Config::get( 'lazy_youtube', 0 );
 
         // ── Pass 1 — nesting metadata (noscript / adminbar / picture) ──
@@ -165,7 +167,7 @@ class EasyOpt_LazyLoad {
                     if ( $add_dims && self::tag_should_add_dims( $p ) ) {
                         self::iframe_add_dims( $p );
                     }
-                    if ( $lazy_iframes && self::iframe_eligible( $p, $exclude_lines ) ) {
+                    if ( $lazy_iframes && self::iframe_eligible( $p, $frame_lines ) ) {
                         // (2.5.5) Iframes stay on the JS data-src path in BOTH
                         // modes — deliberately. Native loading="lazy" on
                         // iframes is the weakest native lazy feature (Safari
@@ -186,7 +188,7 @@ class EasyOpt_LazyLoad {
                     if ( $skip_this || isset( $meta['lcp_videos'][ $token_index ] ) ) {
                         break;
                     }
-                    if ( $lazy_videos && self::video_eligible( $p, $exclude_lines ) ) {
+                    if ( $lazy_videos && self::video_eligible( $p, $frame_lines ) ) {
                         self::video_lazyify( $p, $native );
                     }
                     break;
@@ -203,7 +205,7 @@ class EasyOpt_LazyLoad {
                     if ( $add_dims ) {
                         self::img_add_dims( $p );
                     }
-                    if ( ! self::img_eligible( $p, $exclude_lines ) ) {
+                    if ( ! self::img_eligible( $p, $exclude_lines, $native ) ) {
                         $image_index++;
                         break;
                     }
@@ -354,7 +356,49 @@ class EasyOpt_LazyLoad {
      *  Pass 2 — eligibility checks
      * ───────────────────────────────────────────── */
 
-    private static function img_eligible( $p, $exclude_lines ) {
+    /**
+     * (2.9.0) Built-in skips, as WP Rocket's. Matched as text against the
+     * tag's attributes written as name="value".
+     *
+     * SKIP_MARKED: the page asks for the element to be left alone.
+     * SKIP_SLIDERS: sliders, galleries and other lazy loaders that read the
+     * image's src themselves or load it on their own. Only the script-loaded
+     * path breaks them (src swapped for data-src), so for <img> these count
+     * only when native lazy loading is off; inline backgrounds are always
+     * script-loaded, so for them they always count.
+     * SKIP_FRAMES: Gravity Forms' Ajax frame, reCAPTCHA's fallback and
+     * Google Ad Manager slots, which must load at once.
+     */
+    const SKIP_MARKED  = array( 'data-no-lazy=', 'data-skip-lazy', 'skip-lazy' );
+    const SKIP_SLIDERS = array(
+        'data-src=', 'data-srcset=', 'data-lazy-original=', 'data-lazysrc=', 'data-lazyload=',
+        'data-bgposition=', 'data-envira-src=', 'fullurl=', 'lazy-slider-img=',
+        'class="ls-l', 'class="ls-bg', 'soliloquy-image', 'swatch-img',
+        'data-height-percentage', 'avia-bg-style-fixed', 'image-compare__',
+    );
+    const SKIP_FRAMES  = array( 'gform_ajax_frame', 'recaptcha/api/fallback', 'google_ads_iframe_' );
+
+    /** Does the tag's attribute text contain any of $needles? */
+    private static function tag_has_any( $p, array $needles ) {
+        $text  = '';
+        $names = $p->get_attribute_names_with_prefix( '' );
+        foreach ( (array) $names as $name ) {
+            $v     = $p->get_attribute( $name );
+            $text .= ' ' . $name . '="' . ( true === $v ? '' : (string) $v ) . '"';
+        }
+        foreach ( $needles as $n ) {
+            if ( false !== stripos( $text, $n ) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static function img_eligible( $p, $exclude_lines, $native = true ) {
+        // (2.9.0) Built-in skips.
+        if ( self::tag_has_any( $p, $native ? self::SKIP_MARKED : array_merge( self::SKIP_MARKED, self::SKIP_SLIDERS ) ) ) {
+            return false;
+        }
         // Skip if another lazyload plugin already processed this element.
         if ( self::has_class( $p, 'lazyload' )
           || self::has_class( $p, 'rplg-blazy' )
@@ -400,6 +444,10 @@ class EasyOpt_LazyLoad {
     }
 
     private static function iframe_eligible( $p, $exclude_lines ) {
+        // (2.9.0) Built-in skips.
+        if ( self::tag_has_any( $p, array_merge( self::SKIP_MARKED, self::SKIP_FRAMES ) ) ) {
+            return false;
+        }
         if ( self::has_class( $p, 'lazyload' )
           || self::has_class( $p, 'jetpack-lazy-image' )
           || self::has_class( $p, 'litespeed-lazyloaded' )
@@ -425,6 +473,9 @@ class EasyOpt_LazyLoad {
     }
 
     private static function video_eligible( $p, $exclude_lines ) {
+        if ( self::tag_has_any( $p, self::SKIP_MARKED ) ) { // (2.9.0)
+            return false;
+        }
         if ( self::has_class( $p, 'lazyload' )
           || self::has_class( $p, 'litespeed-lazyloaded' )
           || self::has_class( $p, 'ls-is-cached' ) ) {
@@ -673,13 +724,17 @@ class EasyOpt_LazyLoad {
 
         // Compare path-only so CDN rewriting and protocol differences
         // between the recorded URL and the rendered one don't cause a miss.
-        $needle = rawurldecode( (string) wp_parse_url( $url, PHP_URL_PATH ) );
+        // (2.9.0) A CDN or Cloud address by the origin file's path.
+        $key    = method_exists( 'EasyOpt_LCP', 'url_path_key' )
+            ? function ( $u ) { return rawurldecode( (string) EasyOpt_LCP::url_path_key( (string) $u ) ); }
+            : function ( $u ) { return ltrim( strtolower( rawurldecode( (string) wp_parse_url( (string) $u, PHP_URL_PATH ) ) ), '/' ); };
+        $needle = $key( $url );
         if ( '' === $needle ) {
             return false;
         }
 
         foreach ( $lcp as $candidate ) {
-            $path = rawurldecode( (string) wp_parse_url( (string) $candidate, PHP_URL_PATH ) );
+            $path = $key( $candidate );
             if ( '' !== $path && $path === $needle ) {
                 return true;
             }
@@ -696,8 +751,23 @@ class EasyOpt_LazyLoad {
         if ( '' !== (string) $p->get_attribute( 'data-bg' ) ) {
             return;
         }
+        // (2.9.0) Built-in skips; a background is always script-loaded.
+        if ( self::tag_has_any( $p, array_merge( self::SKIP_MARKED, self::SKIP_SLIDERS ) ) ) {
+            return;
+        }
         if ( self::tag_excluded_by_lines( $p, $exclude_lines ) ) {
             return;
+        }
+        // (2.9.0) Also by the image's address, as the field's help says.
+        if ( $exclude_lines && preg_match_all( '/url\(\s*([^\)]+)\)/i', $style, $easyopt_urls ) ) {
+            foreach ( $easyopt_urls[1] as $easyopt_u ) {
+                $easyopt_u = trim( $easyopt_u, " \t'\"" );
+                foreach ( $exclude_lines as $line ) {
+                    if ( self::line_matches( $line, $easyopt_u, '', '' ) ) {
+                        return;
+                    }
+                }
+            }
         }
 
         // (2.8.2) Only a declaration that is ONE image and nothing else is

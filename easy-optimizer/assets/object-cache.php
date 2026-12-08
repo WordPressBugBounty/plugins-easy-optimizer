@@ -20,8 +20,9 @@
  * can never fatal here (unlike drop-ins that `require` a plugin class).
  * Connection settings are read from WP_REDIS_* constants or, when present,
  * an Easy Optimizer config file under wp-content/cache/easyopt/. If no Redis
- * backend can be reached the cache silently degrades to a request-local
- * (non-persistent) cache — the site keeps working.
+ * backend can be reached the cache degrades to a request-local
+ * (non-persistent) cache and tells WordPress so, which keeps transients in
+ * the database — the site keeps working.
  *
  * @package EasyOptimizer
  */
@@ -40,6 +41,36 @@ function wp_cache_init() {
     if ( ! ( $wp_object_cache instanceof EasyOpt_Object_Cache ) ) {
         $wp_object_cache = new EasyOpt_Object_Cache();
     }
+    if ( ! $wp_object_cache->redis_connected ) {
+        easyopt_object_cache_use_db_for_transients();
+    }
+}
+
+/**
+ * (2.9.0) Redis is unreachable, so this request's cache dies with the request.
+ * Core flags an external (persistent) cache the moment this drop-in loads,
+ * and while that flag is set, transients, the cron lock and every "persistent
+ * cache" fast path (rate limiters, queue locks) skip the database and write to
+ * memory that is gone at the end of the request. Found on a live site where
+ * no transient survived a page load. Clearing the flag sends them back to the
+ * options table; plain wp_cache_* calls keep the request-local cache.
+ *
+ * Multisite: ms-settings.php calls wp_start_object_cache() a second time, and
+ * with the flag already clear that call loads wp-includes/cache.php on top of
+ * this drop-in (fatal: wp_cache_init() redeclared). So there the flag is
+ * cleared once ms-settings.php has finished (ms_loaded).
+ */
+function easyopt_object_cache_use_db_for_transients() {
+    if ( ! function_exists( 'wp_using_ext_object_cache' ) ) {
+        return;
+    }
+    if ( function_exists( 'is_multisite' ) && is_multisite() && ! did_action( 'ms_loaded' ) ) {
+        if ( false === has_action( 'ms_loaded', 'easyopt_object_cache_use_db_for_transients' ) ) {
+            add_action( 'ms_loaded', 'easyopt_object_cache_use_db_for_transients', 0 );
+        }
+        return;
+    }
+    wp_using_ext_object_cache( false );
 }
 
 function wp_cache_add( $key, $data, $group = 'default', $expire = 0 ) {
@@ -211,6 +242,17 @@ class EasyOpt_Object_Cache {
 
         $config = self::load_config();
 
+        // (2.9.0) No settings file and no host-provided WP_REDIS_* settings:
+        // don't guess 127.0.0.1:6379 with no password. That guess answered
+        // "needs a password" on Redis with auth, and on Redis without auth it
+        // would share the easyopt_ prefix with every other site doing the
+        // same. Stay request-local (transients go to the database) until the
+        // plugin rewrites the file, which it does on the next page load.
+        if ( empty( $config['configured'] ) ) {
+            $this->error = 'Easy Optimizer\'s Redis settings file (wp-content/cache/easyopt/object-cache-config.php) is missing, so Redis was not used for this request. It is rewritten on the next page load.';
+            return;
+        }
+
         if ( isset( $config['predis_autoload'] ) ) {
             $this->predis_autoload = (string) $config['predis_autoload'];
         }
@@ -260,6 +302,17 @@ class EasyOpt_Object_Cache {
         }
         $wrc = self::load_wp_redis_config();
 
+        // (2.9.0) Is there any real connection setting, or only the defaults?
+        $configured = ! empty( $file_cfg ) || ! empty( $wrc );
+        if ( ! $configured ) {
+            foreach ( array( 'WP_REDIS_HOST', 'WP_REDIS_PORT', 'WP_REDIS_PATH', 'WP_REDIS_SCHEME', 'WP_REDIS_USERNAME', 'WP_REDIS_PASSWORD', 'WP_REDIS_DATABASE', 'WP_REDIS_PREFIX' ) as $const ) {
+                if ( defined( $const ) ) {
+                    $configured = true;
+                    break;
+                }
+            }
+        }
+
         // Priority per key: WP_REDIS_* constant > WP_REDIS_CONFIG array >
         // Easy Optimizer config file (admin UI) > localhost default.
         $pick = static function ( $const, $key, $default ) use ( $file_cfg, $wrc ) {
@@ -287,6 +340,7 @@ class EasyOpt_Object_Cache {
             'path'            => (string) $pick( 'WP_REDIS_PATH', 'path', '' ),
             'prefix'          => trim( (string) $pick( 'WP_REDIS_PREFIX', 'prefix', '' ) ),
             'predis_autoload' => isset( $file_cfg['predis_autoload'] ) ? (string) $file_cfg['predis_autoload'] : '',
+            'configured'      => $configured,
         );
 
         // xCloud / Redis-ACL format: WP_REDIS_PASSWORD = [ username, password ].

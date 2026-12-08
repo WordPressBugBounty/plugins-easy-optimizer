@@ -127,6 +127,8 @@ $wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE 'easyopt\_%'"
 
 // 3. Remove per-user dismiss meta.
 $wpdb->query( "DELETE FROM {$wpdb->usermeta} WHERE meta_key LIKE 'easyopt\_%'" );
+// (2.9.0) Speed Report: each post's last speed test (the posts list Speed column).
+delete_post_meta_by_key( '_easyopt_speed' );
 
 // 4. Drop custom tables.
 $wpdb->query( "DROP TABLE IF EXISTS {$wpdb->prefix}easyopt_queue" );

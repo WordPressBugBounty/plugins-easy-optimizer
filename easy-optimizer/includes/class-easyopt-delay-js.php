@@ -341,7 +341,6 @@ class EasyOpt_Delay_JS {
             content_url(),
             (string) EasyOpt_Config::get( 'easyopt_cdn_custom_url', '' ),
             (string) EasyOpt_Config::get( 'cloud_endpoint', '' ),
-            class_exists( 'EasyOpt_CDN' ) ? (string) EasyOpt_CDN::endpoint() : '',
         );
         $hosts = array();
         foreach ( $urls as $u ) {
@@ -470,10 +469,13 @@ class EasyOpt_Delay_JS {
             // (2.8.2) Reloads a script or stylesheet from the origin when the
             // CDN copy fails; delayed, it would miss the failures it is for.
             'easyopt-cdn-fallback',
+            // (2.9.0) Speed Report's real-visitor loader: delayed, it would
+            // only measure visitors who interact, and miss the page's loading.
+            'easyopt-rum',
         );
 
-        // jQuery exclusions — on by default (preserves existing behavior).
-        if ( (int) EasyOpt_Config::get( 'delay_js_exclude_jquery', 1 ) ) {
+        // jQuery exclusions — (2.9.0) off by default for new sites.
+        if ( (int) EasyOpt_Config::get( 'delay_js_exclude_jquery', 0 ) ) {
             $defaults[] = 'jquery.min.js';
             $defaults[] = 'jquery.js';
             $defaults[] = 'wp-includes/js/dist/';
@@ -508,12 +510,15 @@ class EasyOpt_Delay_JS {
      * silently threw every URL exclusion away, so a user excluding a page that
      * Defer broke saw no change and had to turn the whole feature off.
      *
+     * (2.9.0) Defer has its own list now and passes its key.
+     *
      * @since 2.0.0
+     * @param string $key Setting holding the URL list.
      * @return bool
      */
-    public static function is_url_excluded() {
+    public static function is_url_excluded( $key = 'delay_js_exclude_urls' ) {
 
-        $excludes = EasyOpt_Config::get( 'delay_js_exclude_urls', '' );
+        $excludes = EasyOpt_Config::get( $key, '' );
         if ( '' === trim( (string) $excludes ) ) {
             return false;
         }

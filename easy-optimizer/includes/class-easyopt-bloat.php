@@ -151,9 +151,16 @@ class EasyOpt_Bloat {
 
     public static function disable_emojis() {
         remove_action( 'wp_head', 'print_emoji_detection_script', 7 );
-        remove_action( 'admin_print_scripts', 'print_emoji_detection_script' );
         remove_action( 'wp_print_styles', 'print_emoji_styles' );
-        remove_action( 'admin_print_styles', 'print_emoji_styles' );
+        // (2.9.0) wp-admin adds its emoji hooks in admin-filters.php, which
+        // loads after `init`, so removing them here did nothing: the script
+        // still ran, built image addresses from the `false` below, and every
+        // admin emoji became a broken image. Remove them once they exist.
+        add_action( 'admin_init', function () {
+            remove_action( 'admin_print_scripts', 'print_emoji_detection_script' );
+            remove_action( 'admin_print_styles', 'print_emoji_styles' );
+            remove_action( 'admin_enqueue_scripts', 'wp_enqueue_emoji_styles' );
+        } );
         remove_filter( 'the_content_feed', 'wp_staticize_emoji' );
         remove_filter( 'comment_text_rss', 'wp_staticize_emoji' );
         remove_filter( 'wp_mail', 'wp_staticize_emoji_for_email' );

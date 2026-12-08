@@ -97,18 +97,18 @@ const api = {
 };
 // ── Cloud licence helpers (2.7.4) ──
 // The same shape rule the plugin (EasyOpt_REST_Cloud::key_shape_ok) and the
-// service apply: a license key is "sk_" + 29 printable characters, 32 in all;
-// an account key from the retired email signup starts with fpfree_. Checking
-// it here answers a mis-paste instantly instead of after a slow round trip.
-const keyShapeOk = (k) => /^(sk_[\x21-\x7e]{29}|fpfree_[A-Za-z0-9_\-]{8,})$/.test(k);
+// service apply: a license key is "sk_" + 29 printable characters, 32 in all.
+// Checking it here answers a mis-paste instantly instead of after a slow round
+// trip. (2.8.2) The fpfree_ key of the retired email signup is refused.
+const keyShapeOk = (k) => /^sk_[\x21-\x7e]{29}$/.test(k);
 const KEY_SHAPE_MSG = "That doesn't look like a license key. License keys are 32 characters long and start with sk_ — copy the whole key from your trial or purchase email.";
 const NO_SERVER_MSG = "Couldn't reach the server. Please try again.";
 // Message colours: errors red, success green, progress/neutral grey.
 const noteColor = (kind) => kind === 'error' ? 'var(--eop-danger)' : (kind === 'ok' ? 'var(--eop-success)' : 'var(--eop-text-muted, #50575e)');
-// On a trial? Either an account from the retired email signup (plan trial/free)
+// On a trial? Either an account from the retired email signup (plan trial)
 // or a Freemius trial licence (paid mechanics; the service reports the trial
 // end it reads off the licence as usage.trial_ends_at).
-const onCloudTrial = (d) => !!d && (d.plan === 'trial' || d.plan === 'free'
+const onCloudTrial = (d) => !!d && (d.plan === 'trial'
     || Number((d.usage && d.usage.trial_ends_at) || 0) > 0);
 // Upgrade from either kind of trial. Freemius checkout is hosted, so the plan
 // only changes when its webhook reaches the service; this opens checkout, then
@@ -127,7 +127,7 @@ function startCloudUpgrade(plan, say) {
         const t = setInterval(() => {
             tries++;
             api.post('/cloud/refresh', {}).then((u) => {
-                if (u && u.plan && u.plan !== 'free' && u.plan !== 'trial' && !onCloudTrial(u)) {
+                if (u && u.plan && u.plan !== 'trial' && !onCloudTrial(u)) {
                     clearInterval(t);
                     say('Upgraded. Reloading…', 'ok');
                     window.location.reload();
@@ -184,7 +184,11 @@ function SecretInput({ name, settings, onChange, type, placeholder, style }) {
 // section's key is `server` because `backend` was the Backend Analyzer's, and
 // an upgrading site can still have that stored.
 const NAV = [
-    { group: '', items: [{ key: 'dashboard', label: 'Dashboard', icon: 'gauge' }] },
+    { group: '', items: [
+            { key: 'dashboard', label: 'Dashboard', icon: 'gauge' },
+            // (2.9.0) Scores over time and real-visitor speed (EasyOpt_Speed_Report).
+            { key: 'speed', label: 'Speed Insights', icon: 'trend' },
+        ] },
     { group: 'Speed', items: [
             { key: 'cache', label: 'Cache', icon: 'layers' },
             { key: 'cssjs', label: 'Optimization', icon: 'bolt' },
@@ -199,12 +203,16 @@ const NAV = [
             { key: 'diagnostics', label: 'Diagnostics', icon: 'pulse' },
         ] },
     { group: '', items: [
-            { key: 'flux', label: 'Cloud Optimization', icon: 'cloud' },
+            { key: 'flux', label: 'Easy Optimizer Pro', icon: 'cloud' },
             { key: 'settings', label: 'Settings', icon: 'gear' },
         ] },
 ];
 // Dashboard and Cloud Optimization are not here: they draw their own header.
 const SECTIONS = {
+    speed: { title: 'Speed Insights', desc: 'Your PageSpeed scores over time, and how fast your site is for real visitors.', tabs: [
+            { key: 'scores', label: 'Scores', icon: 'gauge' },
+            { key: 'visitors', label: 'Real visitors', icon: 'users' },
+        ] },
     cache: { title: 'Cache', desc: 'Show visitors a saved copy instead of building each page again.', tabs: [
             { key: 'page-cache', label: 'Page Cache', icon: 'layers', desc: 'Saves a ready-made copy of each page and shows it to later visitors, so WordPress doesn\'t rebuild it every time.' },
             { key: 'warmup', label: 'Warm-up', icon: 'refresh', desc: 'Builds the cache in the background, so visitors almost never wait for a page to be built.' },
@@ -212,7 +220,7 @@ const SECTIONS = {
         ] },
     cssjs: { title: 'Optimization', desc: "Send less code, hold back what isn't needed, and start loading the next page early.", tabs: [
             { key: 'js', label: 'JavaScript', icon: 'code', desc: 'Hold scripts back so the page shows up first. Defer and Delay can run together.' },
-            { key: 'css', label: 'CSS', icon: 'brush', desc: 'Send each page only the styles it uses.' },
+            { key: 'css', label: 'CSS', icon: 'brush', desc: 'Send each page only the CSS it uses.' },
             { key: 'prefetch', label: 'Prefetch Pages', icon: 'refresh', desc: 'Start loading the next page while the visitor is still deciding, so the click feels instant.' },
         ] },
     media: { title: 'Media', desc: "Smaller images, loaded only when needed, and fonts that never hide your text.", tabs: [
@@ -259,9 +267,9 @@ function resolveRoute(t, sub) {
     return (route[0] === 'dashboard' || route[0] === 'flux' || SECTIONS[route[0]]) ? route : ['dashboard'];
 }
 // ── Collapsible help ──
-function Collapsible({ title, children, defaultOpen }) {
+function Collapsible({ title, children, defaultOpen, badge }) {
     const [open, setOpen] = useState(!!defaultOpen);
-    return (React.createElement("div", { className: `eop-collapsible ${open ? 'eop-collapsible--open' : ''}` }, React.createElement("button", { type: "button", className: "eop-collapsible__toggle", onClick: () => setOpen(!open) }, React.createElement(Icon, { id: open ? 'chev-down' : 'chev-right', cls: "eop-icon eop-icon--xs" }), React.createElement("span", null, title)), open && React.createElement("div", { className: "eop-collapsible__body" }, children)));
+    return (React.createElement("div", { className: `eop-collapsible ${open ? 'eop-collapsible--open' : ''}` }, React.createElement("button", { type: "button", className: "eop-collapsible__toggle", onClick: () => setOpen(!open) }, React.createElement(Icon, { id: open ? 'chev-down' : 'chev-right', cls: "eop-icon eop-icon--xs" }), React.createElement("span", null, title), badge), open && React.createElement("div", { className: "eop-collapsible__body" }, children)));
 }
 // ── Sub-tab navigation ──
 function SubTabNav({ tabs, active, onChange, page }) {
@@ -381,11 +389,13 @@ function CardActions({ children }) {
 // ═══════════════════════════════════════════════════
 //  PSI BENCHMARK — Before vs After rings (2.4.0)
 // ═══════════════════════════════════════════════════
-function ScoreRing({ score, faded, label }) {
+function ScoreRing({ score, faded, label, badge }) {
+    // (2.9.0) badge: null hides the Before/After tag (the Pro tab's pitch).
+    const tag = badge !== undefined ? badge : (faded ? 'Before' : 'After');
     const R = 52, C = 2 * Math.PI * R;
     const has = typeof score === 'number';
     const col = !has ? 'var(--eop-border, #d6d9de)' : faded ? '#9aa1ad' : score >= 90 ? '#0c9d57' : score >= 50 ? '#f0a429' : '#e5484d';
-    return (React.createElement("div", { style: { flex: 1, border: '1px solid var(--eop-border, #e3e5e8)', borderRadius: '14px', padding: '18px 10px 14px', display: 'flex', flexDirection: 'column', alignItems: 'center', position: 'relative', background: faded ? 'var(--eop-bg-alt, #fafafb)' : 'rgba(226,245,236,.35)' } }, React.createElement("span", { style: { position: 'absolute', top: '-11px', padding: '3px 12px', borderRadius: '20px', fontSize: '12px', fontWeight: 700, border: '1px solid var(--eop-border, #e3e5e8)', background: '#fff', color: faded ? '#9aa1ad' : '#0c9d57' } }, faded ? 'Before' : 'After'), React.createElement("div", { style: { position: 'relative', width: '116px', height: '116px' } }, React.createElement("svg", { width: "116", height: "116", viewBox: "0 0 116 116", style: { transform: 'rotate(-90deg)', display: 'block' } }, React.createElement("circle", { cx: "58", cy: "58", r: R, fill: "none", stroke: "#eceef2", strokeWidth: "10" }), React.createElement("circle", { cx: "58", cy: "58", r: R, fill: "none", stroke: col, strokeWidth: "10", strokeLinecap: "round", strokeDasharray: C, strokeDashoffset: has ? C * (1 - score / 100) : C, style: { transition: 'stroke-dashoffset 1s cubic-bezier(.4,0,.2,1)' } })), React.createElement("div", { style: { position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '36px', fontWeight: 800, color: col } }, has ? score : '—')), React.createElement("div", { style: { fontWeight: 700, fontSize: '13px', marginTop: '10px', color: faded ? 'var(--eop-text-soft, #6b7280)' : 'inherit' } }, label)));
+    return (React.createElement("div", { style: { flex: 1, border: '1px solid var(--eop-border, #e3e5e8)', borderRadius: '14px', padding: '18px 10px 14px', display: 'flex', flexDirection: 'column', alignItems: 'center', position: 'relative', background: faded ? 'var(--eop-bg-alt, #fafafb)' : 'rgba(226,245,236,.35)' } }, tag ? React.createElement("span", { style: { position: 'absolute', top: '-11px', padding: '3px 12px', borderRadius: '20px', fontSize: '12px', fontWeight: 700, border: '1px solid var(--eop-border, #e3e5e8)', background: '#fff', color: faded ? '#9aa1ad' : '#0c9d57' } }, tag) : null, React.createElement("div", { style: { position: 'relative', width: '116px', height: '116px' } }, React.createElement("svg", { width: "116", height: "116", viewBox: "0 0 116 116", style: { transform: 'rotate(-90deg)', display: 'block' } }, React.createElement("circle", { cx: "58", cy: "58", r: R, fill: "none", stroke: "#eceef2", strokeWidth: "10" }), React.createElement("circle", { cx: "58", cy: "58", r: R, fill: "none", stroke: col, strokeWidth: "10", strokeLinecap: "round", strokeDasharray: C, strokeDashoffset: has ? C * (1 - score / 100) : C, style: { transition: 'stroke-dashoffset 1s cubic-bezier(.4,0,.2,1)' } })), React.createElement("div", { style: { position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '36px', fontWeight: 800, color: col } }, has ? score : '—')), React.createElement("div", { style: { fontWeight: 700, fontSize: '13px', marginTop: '10px', color: faded ? 'var(--eop-text-soft, #6b7280)' : 'inherit' } }, label)));
 }
 function HostingCTA() {
     return React.createElement("div", { className: "eop-host-row" }, React.createElement("span", { className: "eop-host-row__text" }, React.createElement("strong", null, "On slow hosting?"), " WordPress on high-performance cloud servers — often the single biggest speed win."), React.createElement("a", { href: "https://unified.cloudways.com/signup?id=662383", target: "_blank", rel: "sponsored nofollow noopener", className: "eop-host-cta" }, React.createElement("span", { className: "eop-host-cta__shine", "aria-hidden": "true" }), "\u26A1 Upgrade hosting"));
@@ -429,7 +439,54 @@ function ReviewAsk({ data, settings }) {
     const f = verdict.facts;
     return React.createElement("div", { style: { marginTop: '14px', display: 'flex', alignItems: 'center', gap: '14px', flexWrap: 'wrap', padding: '12px 14px', background: 'var(--eop-ok-soft, #d1fae5)', border: '1px solid var(--eop-ok, #10b981)', borderRadius: 'var(--eop-r-sm, 8px)' } }, React.createElement("div", { style: { fontSize: '22px', fontWeight: 800, color: 'var(--eop-ok-fg, #047857)', lineHeight: 1 } }, "+" + f.mobileDelta), React.createElement("div", { style: { flex: '1 1 260px', fontSize: '13px', color: 'var(--eop-ok-fg, #047857)' } }, React.createElement("strong", null, "Mobile PageSpeed went " + f.mobileBefore + " → " + f.mobileAfter + "."), " Desktop is at " + f.desktopAfter + ". If Easy Optimizer earned it, a review helps other people find it."), React.createElement("div", { style: { display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' } }, React.createElement("a", { className: "button button-primary button-small", href: "https://wordpress.org/support/plugin/easy-optimizer/reviews/#new-post", target: "_blank", rel: "noopener", onClick: done }, "★ Leave a review"), React.createElement("button", { type: "button", className: "button button-small", onClick: snooze }, "Not now"), React.createElement("button", { type: "button", onClick: () => { dismiss(); setStep('help'); }, style: { background: 'none', border: 0, padding: 0, cursor: 'pointer', fontSize: '12px', color: 'var(--eop-sub, #475569)', textDecoration: 'underline' } }, "Something's wrong")));
 }
-function PsiBenchmark({ showToast: toast, data, refresh, onCloudways, dev, setDev, settings }) {
+// (2.9.0) THE PRO ASK UNDER THE SPEED TEST. One ask per result, in the same
+// slot as the review ask:
+//   - the review ask wins whenever its gate fires (it renders, this doesn't);
+//   - a site that never connected, mobile under 90 → the Pro ask;
+//   - a Pro site under 90 → the guarantee help line, never a sales ask;
+//   - 90+, a running test, or "Not now" in the last 30 days → nothing.
+const PRO_ASK_SNOOZE_DAYS = 30;
+function ProAsk({ data, settings, cloud }) {
+    const [gone, setGone] = useState(false);
+    const s = settings || {};
+    if (gone || !data || !cloud) {
+        return null;
+    }
+    if (data.job && data.job.status === 'running') {
+        return null;
+    }
+    const review = reviewGate(data.results || {}, {
+        reviewed: !!Number(s['easyopt_review_done']),
+        jobRunning: false,
+        dismissedAt: Number(s['easyopt_review_dismissed_at']) || null,
+        now: Math.floor(Date.now() / 1000),
+    });
+    if (review.fire) {
+        return null;
+    }
+    const m = (data.results && data.results.mobile) || {};
+    const after = m.after && typeof m.after.score === 'number' ? m.after.score : null;
+    const before = m.before && typeof m.before.score === 'number' ? m.before.score : null;
+    if (after === null || after >= 90) {
+        return null;
+    }
+    if (cloud.connected) {
+        return React.createElement("div", { className: "eop-proask eop-proask--svc" }, React.createElement(Icon, { id: "check", cls: "eop-icon" }), React.createElement("div", { className: "eop-proask__txt" }, React.createElement("strong", null, "Mobile is at " + after + ". Your Pro guarantee covers getting it to 90+."), " Some themes need hand tuning; we'll do it with you."), React.createElement("a", { className: "eop-btn eop-btn--ghost eop-btn--sm", href: "https://fluxpress.io/contact/?utm_source=plugin&utm_medium=pro_guarantee", target: "_blank", rel: "noopener" }, "Get help reaching 90"));
+    }
+    if (cloud.trial_pending) {
+        return null;
+    }
+    const snoozedAt = Number(s['easyopt_pro_ask_dismissed_at']) || 0;
+    if (snoozedAt && (Math.floor(Date.now() / 1000) - snoozedAt) < PRO_ASK_SNOOZE_DAYS * 86400) {
+        return null;
+    }
+    const notNow = () => { api.post('/settings', { changes: { easyopt_pro_ask_dismissed_at: Math.floor(Date.now() / 1000) } }); setGone(true); };
+    const won = before !== null && after - before >= 10;
+    return React.createElement("div", { className: "eop-proask" }, React.createElement("span", { className: "eop-proask__badge" }, React.createElement(Icon, { id: "zap", cls: "eop-icon" })), React.createElement("div", { className: "eop-proask__txt" }, won
+        ? React.createElement(React.Fragment, null, React.createElement("strong", null, "Free took mobile from " + before + " to " + after + "."), " Easy Optimizer Pro takes it the rest of the way to 90+, or you don't pay.")
+        : React.createElement(React.Fragment, null, React.createElement("strong", null, "Mobile is at " + after + "."), " Easy Optimizer Pro gets it to 90+, or you don't pay."), React.createElement("span", { className: "eop-proask__fine" }, "14 days free \u00b7 No card \u00b7 Everything goes back if you stop")), React.createElement("div", { className: "eop-proask__acts" }, React.createElement("button", { type: "button", className: "eop-btn eop-btn--solid eop-btn--sm", onClick: () => openPro('psi') }, "Try Pro free"), React.createElement("button", { type: "button", className: "button button-small", onClick: notNow }, "Not now")));
+}
+function PsiBenchmark({ showToast: toast, data, refresh, onCloudways, dev, setDev, settings, cloud, switchTab }) {
     // (2.6.0) `dev` is owned by DashboardPanel now: the "What to fix next"
     // card below shows findings for the SAME device, and two independent
     // toggles showing mobile scores next to desktop recommendations would be
@@ -457,18 +514,82 @@ function PsiBenchmark({ showToast: toast, data, refresh, onCloudways, dev, setDe
     const setAuto = (on) => {
         api.post('/psi/auto', { on: on ? 1 : 0 }).then(() => refresh());
     };
-    const vital = (name, key) => (React.createElement("div", { style: { display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '9px' } }, React.createElement("span", { style: { fontWeight: 700, fontSize: '13px' } }, name), React.createElement("span", { style: { fontSize: '13px', color: '#9aa1ad', textDecoration: 'line-through' } }, (before && before[key]) || '—'), React.createElement("span", { style: { color: '#9aa1ad' } }, "\u203A"), React.createElement("span", { style: { fontSize: '14px', color: '#0c9d57', fontWeight: 800 } }, (after && after[key]) || '—')));
+    // (2.9.0) `alt`: the key an older result kept the value under.
+    const vital = (name, key, alt) => (React.createElement("div", { style: { display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '9px' } }, React.createElement("span", { style: { fontWeight: 700, fontSize: '13px' } }, name), React.createElement("span", { style: { fontSize: '13px', color: '#9aa1ad', textDecoration: 'line-through' } }, (before && (before[key] || (alt && before[alt]))) || '—'), React.createElement("span", { style: { color: '#9aa1ad' } }, "\u203A"), React.createElement("span", { style: { fontSize: '14px', color: '#0c9d57', fontWeight: 800 } }, (after && (after[key] || (alt && after[alt]))) || '—')));
     const lastTs = after && after.tested_at ? new Date(after.tested_at * 1000).toLocaleString() : null;
     const shownScore = after ? after.score : (before ? before.score : null);
     // Host recommendation CTA is disabled. Flip ENABLE_HOST_CTA to true to
     // bring it back later. Hosting detection / Varnish purge are unaffected.
     const ENABLE_HOST_CTA = false;
     const showCTA = ENABLE_HOST_CTA && !onCloudways && typeof shownScore === 'number' && shownScore < 85;
-    return (React.createElement("div", { style: { border: '1px solid var(--eop-border, #e3e5e8)', borderRadius: '14px', padding: '20px', marginBottom: '22px' } }, React.createElement("div", { style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: '20px' } }, React.createElement("div", null, React.createElement("div", { style: { fontSize: '11px', fontWeight: 800, letterSpacing: '.07em', color: '#9aa1ad' } }, "GOOGLE PAGESPEED"), React.createElement("div", { style: { fontSize: '18px', fontWeight: 800, marginTop: '4px' } }, "Your speed, before and after")), React.createElement("div", { style: { display: 'inline-flex', gap: '4px', background: '#eef0f4', padding: '4px', borderRadius: '10px' } }, ['mobile', 'desktop'].map(s => React.createElement("button", { key: s, type: "button", onClick: () => setDev(s), style: { border: 'none', cursor: 'pointer', padding: '6px 14px', borderRadius: '7px', fontSize: '12px', fontWeight: 700, background: dev === s ? '#fff' : 'transparent', color: dev === s ? 'var(--eop-accent, #5b4ee8)' : '#6b7280', boxShadow: dev === s ? '0 1px 3px rgba(20,18,40,.12)' : 'none' } }, s === 'mobile' ? 'Mobile' : 'Desktop')))), React.createElement("div", { className: "eop-psi-rings" }, React.createElement(ScoreRing, { score: before ? before.score : null, faded: true, label: "Without Easy Optimizer" }), React.createElement("div", { style: { display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '0 4px' } }, React.createElement("div", { style: { fontSize: '30px', fontWeight: 800, color: delta !== null && delta >= 0 ? '#0c9d57' : '#e5484d', lineHeight: 1 } }, delta !== null ? (delta >= 0 ? '+' : '') + delta : '—'), React.createElement("div", { style: { color: '#9aa1ad', fontSize: '11px', fontWeight: 700, marginTop: '6px', letterSpacing: '.04em' } }, "POINTS")), React.createElement(ScoreRing, { score: after ? after.score : null, faded: false, label: "With Easy Optimizer" })), React.createElement("div", { className: "eop-psi-vitals" }, vital('LCP', 'lcp'), vital('CLS', 'cls'), vital('INP', 'inp')), showCTA && React.createElement(HostingCTA, null), React.createElement(ReviewAsk, { data: data, settings: settings }), job && job.died && React.createElement("p", { className: "eop-caution", style: { margin: '14px 0 0' } }, React.createElement(Icon, { id: "warn", cls: "eop-icon eop-icon--xs" }), React.createElement("span", null, job.message)), React.createElement("div", { style: { display: 'flex', alignItems: 'center', gap: '12px', justifyContent: 'flex-end', marginTop: '14px', flexWrap: 'wrap' } }, running
-        ? React.createElement("span", { style: { display: 'inline-flex', alignItems: 'center', gap: '8px', color: 'var(--eop-accent, #5b4ee8)', fontSize: '13px', fontWeight: 600 } }, React.createElement("span", { className: "eop-spinner", "aria-hidden": "true" }), (job && job.status === 'running' && !job.cron_seen && (Math.floor(Date.now() / 1000) - (Number(job.started) || 0)) > 15
-            ? "Testing your site… " + doneSteps + "/" + totalSteps + " done — running via your browser (wp-cron looks blocked by a firewall); keep this page open"
-            : "Testing your site… " + doneSteps + "/" + totalSteps + " done (1\u20132 min — you can leave this page)"))
-        : React.createElement(React.Fragment, null, data && data.own_key_valid && React.createElement("label", { style: { display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: 'var(--eop-text-soft, #6b7280)', fontWeight: 600 } }, React.createElement("input", { type: "checkbox", checked: Number(data.auto) === 1, onChange: (e) => setAuto(e.target.checked), style: { margin: 0 } }), "Re-test automatically every day"), React.createElement("span", { style: { color: '#9aa1ad', fontSize: '12px', fontWeight: 600 } }, lastTs ? 'Last tested ' + lastTs : (data ? 'Not tested yet' : 'Loading…'), data && !data.own_key && ' · ' + data.manual_left + ' of ' + data.manual_limit + ' free tests left today'), React.createElement("button", { type: "button", className: "button button-small button-primary", disabled: starting || !data, onClick: start }, starting ? 'Starting…' : before ? 'Run speed test' : 'Run first speed test')))));
+    // (2.9.0) Out of free tests on a site without Pro: the Pro ask takes the
+    // Run button's place (clicking it only gave an error). Soft, not solid:
+    // ProAsk above may already show the card's solid Pro button.
+    const outOfTests = !!data && !data.own_key && Number(data.manual_left) <= 0
+        && !!cloud && !cloud.connected && !cloud.trial_pending;
+    // (2.9.0) A Pro site runs the Pro test here, counted in the same daily
+    // tests as Speed Insights' Run test now.
+    const pro = !!(data && Number(data.pro));
+    const proOut = pro && Number(data.manual_left) <= 0;
+    return (React.createElement("div", { style: { border: '1px solid var(--eop-border, #e3e5e8)', borderRadius: '14px', padding: '20px', marginBottom: '22px' } }, React.createElement("div", { style: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', marginBottom: '20px' } }, React.createElement("div", null, React.createElement("div", { style: { fontSize: '11px', fontWeight: 800, letterSpacing: '.07em', color: '#9aa1ad' } }, "GOOGLE PAGESPEED"), React.createElement("div", { style: { fontSize: '18px', fontWeight: 800, marginTop: '4px' } }, "Your speed, before and after")), React.createElement("div", { style: { display: 'inline-flex', gap: '4px', background: '#eef0f4', padding: '4px', borderRadius: '10px' } }, ['mobile', 'desktop'].map(s => React.createElement("button", { key: s, type: "button", onClick: () => setDev(s), style: { border: 'none', cursor: 'pointer', padding: '6px 14px', borderRadius: '7px', fontSize: '12px', fontWeight: 700, background: dev === s ? '#fff' : 'transparent', color: dev === s ? 'var(--eop-accent, #5b4ee8)' : '#6b7280', boxShadow: dev === s ? '0 1px 3px rgba(20,18,40,.12)' : 'none' } }, s === 'mobile' ? 'Mobile' : 'Desktop')))), React.createElement("div", { className: "eop-psi-rings" }, React.createElement(ScoreRing, { score: before ? before.score : null, faded: true, label: "Without Easy Optimizer" }), React.createElement("div", { style: { display: 'flex', flexDirection: 'column', alignItems: 'center', padding: '0 4px' } }, React.createElement("div", { style: { fontSize: '30px', fontWeight: 800, color: delta !== null && delta >= 0 ? '#0c9d57' : '#e5484d', lineHeight: 1 } }, delta !== null ? (delta >= 0 ? '+' : '') + delta : '—'), React.createElement("div", { style: { color: '#9aa1ad', fontSize: '11px', fontWeight: 700, marginTop: '6px', letterSpacing: '.04em' } }, "POINTS")), React.createElement(ScoreRing, { score: after ? after.score : null, faded: false, label: "With Easy Optimizer" })), React.createElement("div", { className: "eop-psi-vitals" }, vital('LCP', 'lcp'), vital('CLS', 'cls'), vital('TBT', 'tbt', 'inp')), showCTA && React.createElement(HostingCTA, null), React.createElement(ReviewAsk, { data: data, settings: settings }), React.createElement(ProAsk, { data: data, settings: settings, cloud: cloud }), job && job.died && React.createElement("p", { className: "eop-caution", style: { margin: '14px 0 0' } }, React.createElement(Icon, { id: "warn", cls: "eop-icon eop-icon--xs" }), React.createElement("span", null, job.message)), React.createElement("div", { style: { display: 'flex', alignItems: 'center', gap: '12px', justifyContent: 'flex-end', marginTop: '14px', flexWrap: 'wrap' } }, running
+        ? React.createElement("span", { style: { display: 'inline-flex', alignItems: 'center', gap: '8px', color: 'var(--eop-accent, #5b4ee8)', fontSize: '13px', fontWeight: 600 } }, React.createElement("span", { className: "eop-spinner", "aria-hidden": "true" }), (job && job.pro
+            ? "Testing your home page on phone and desktop\u2026 (1\u20132 min \u2014 you can leave this page)"
+            : job && job.status === 'running' && !job.cron_seen && (Math.floor(Date.now() / 1000) - (Number(job.started) || 0)) > 15
+                ? "Testing your site… " + doneSteps + "/" + totalSteps + " done — running via your browser (wp-cron looks blocked by a firewall); keep this page open"
+                : "Testing your site… " + doneSteps + "/" + totalSteps + " done (1\u20132 min — you can leave this page)"))
+        : React.createElement(React.Fragment, null, data && data.own_key_valid && !pro && React.createElement("label", { style: { display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', color: 'var(--eop-text-soft, #6b7280)', fontWeight: 600 } }, React.createElement("input", { type: "checkbox", checked: Number(data.auto) === 1, onChange: (e) => setAuto(e.target.checked), style: { margin: 0 } }), "Re-test automatically every day"), React.createElement("span", { style: { color: '#9aa1ad', fontSize: '12px', fontWeight: 600 } }, lastTs ? 'Last tested ' + lastTs : (data ? 'Not tested yet' : 'Loading…'), pro
+            ? ' · ' + data.manual_left + ' of ' + data.manual_limit + ' tests left today'
+            : data && !data.own_key && !outOfTests && ' · ' + data.manual_left + ' of ' + data.manual_limit + ' free tests left today'), switchTab && cloud && !cloud.connected && React.createElement("button", { type: "button", className: "button button-small", onClick: () => switchTab('speed') }, "Open Speed Insights"), proOut
+            ? React.createElement("span", { style: { fontSize: '12px', fontWeight: 600 } }, "No tests left today. " + data.manual_limit + " more tomorrow.")
+            : outOfTests
+                ? React.createElement("span", { className: "eop-outtests" }, React.createElement("span", null, React.createElement("strong", null, "No free tests left today."), " Pro gives you 10 a day plus weekly checks", switchTab ? React.createElement(React.Fragment, null, ", or ", React.createElement("a", { href: "#", onClick: (e) => { e.preventDefault(); switchTab('settings'); } }, "use your own Google key")) : null, "."), React.createElement("button", { type: "button", className: "eop-btn eop-btn--soft eop-btn--sm", onClick: () => openPro('speed') }, "Try Pro free"))
+                : React.createElement("button", { type: "button", className: "button button-small button-primary", disabled: starting || !data, onClick: start }, starting ? 'Starting…' : before ? 'Run speed test' : 'Run first speed test'))), switchTab && cloud && cloud.connected && React.createElement(SpeedStrip, { switchTab: switchTab, cloud: cloud })));
+}
+// (2.9.0) One line at the foot of the PageSpeed card: the latest Speed Report
+// result (or a drop), drawn by assets/speed-report.js from /speed/summary,
+// which answers from the last sync without calling out. Pro and trial sites
+// only: a free site gets the Open Speed Insights button instead.
+function SpeedStrip({ switchTab, cloud }) {
+    const box = useRef(null);
+    const on = cloud ? String(!!cloud.connected) : '';
+    useEffect(() => {
+        const SR = window.EasyOptSpeed;
+        if (!box.current || !SR || !cloud) {
+            return;
+        }
+        box.current.innerHTML = '';
+        SR.dashStrip(box.current, { restUrl: CFG().restUrl, nonce: CFG().restNonce, onNav: (t, s) => switchTab(t, s), onPro: (ctx) => openPro(ctx) });
+    }, [on]);
+    return React.createElement("div", { ref: box, className: "eop-speed-strip" });
+}
+// (2.9.0) SPEED REPORT page. Drawn by assets/speed-report.js (plain JS, no
+// build step; the same file draws the posts list's Speed column). React only
+// gives it a box, the sub-tab and the app's toast, Pro popup and navigation.
+function SpeedReportPanel({ sub, switchTab, showToast, settings }) {
+    const box = useRef(null);
+    const inst = useRef(null);
+    const settingsRef = useRef(settings);
+    settingsRef.current = settings;
+    useEffect(() => {
+        const SR = window.EasyOptSpeed;
+        if (!box.current || !SR) {
+            return;
+        }
+        inst.current = SR.mount(box.current, {
+            restUrl: CFG().restUrl, nonce: CFG().restNonce, sub: sub,
+            toast: (m, k) => showToast(m, k), onPro: (ctx) => openPro(ctx),
+            onNav: (t, s) => switchTab(t, s), onSub: (s) => switchTab('speed', s),
+            getSettings: () => settingsRef.current,
+        });
+        return () => { if (inst.current) {
+            inst.current.destroy();
+            inst.current = null;
+        } };
+    }, []);
+    useEffect(() => { if (inst.current) {
+        inst.current.setSub(sub);
+    } }, [sub]);
+    return React.createElement("div", { ref: box });
 }
 // ═══════════════════════════════════════════════════
 //  WHAT TO FIX NEXT (2.6.0)
@@ -551,7 +672,7 @@ function ImpactChip({ level }) {
 // the existing rule in class-easyopt-settings.php that dashboard stats are
 // never computed inline (it caused 502s on large sites). Renders nothing when
 // there is nothing to say.
-function CompatibilityCard() {
+function CompatibilityCard({ saveMany, showToast }) {
     const [data, setData] = useState(null);
     const [busy, setBusy] = useState(false);
     const load = (refresh) => {
@@ -563,22 +684,40 @@ function CompatibilityCard() {
             .finally(() => setBusy(false));
     };
     useEffect(() => { load(false); }, []);
+    // (2.9.0) A 'stale' row lists features setup left off for a job nothing
+    // on the site does any more; this turns exactly those back on.
+    const turnOn = (keys) => {
+        if (!saveMany || !keys || !keys.length)
+            return;
+        setBusy(true);
+        const changes = {};
+        keys.forEach((k) => { changes[k] = '1'; });
+        saveMany(changes)
+            .then((r) => { if (showToast)
+            showToast(r && r.settings ? 'Turned back on.' : 'Could not save. Try again.', r && r.settings ? 'ok' : 'error'); })
+            .catch(() => { if (showToast)
+            showToast('Could not save. Try again.', 'error'); })
+            .finally(() => load(false));
+    };
     if (!data || !data.count) {
         return null;
     }
     const KIND = {
         excluded: { dot: 'var(--eop-text-muted, #888)', label: 'Off on purpose' },
+        stale: { dot: 'var(--eop-brand, #5b4ed9)', label: 'Can turn back on' },
         info: { dot: 'var(--eop-success, #22c55e)', label: 'Working together' },
         check: { dot: 'var(--eop-warn, #f59e0b)', label: 'Worth checking' },
     };
     return (React.createElement("div", { className: "eop-card", style: { marginTop: '16px' } }, React.createElement("div", { className: "eop-card__header" }, React.createElement("div", null, React.createElement("div", { className: "eop-card__kicker" }, "Compatibility"), React.createElement("div", { className: "eop-card__title" }, "What Easy Optimizer is leaving alone")), React.createElement("button", { type: "button", className: "eop-btn eop-btn--soft eop-btn--sm", onClick: () => load(true), disabled: busy }, busy ? 'Checking…' : 'Re-check')), React.createElement("p", { className: "description", style: { margin: '0 0 12px' } }, "Other plugins on this site already handle some of these jobs. Nothing here is broken — it is what Easy Optimizer has stepped back from, and why."), React.createElement("ul", { style: { listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: '10px' } }, data.items.map((it, i) => {
         const k = KIND[it.kind] || KIND.info;
-        return (React.createElement("li", { key: i, style: { display: 'flex', gap: '10px', alignItems: 'flex-start' } }, React.createElement("span", { style: { width: 7, height: 7, borderRadius: '50%', background: k.dot, flexShrink: 0, marginTop: '6px' }, title: k.label }), React.createElement("div", null, React.createElement("strong", null, it.title), " — ", React.createElement("span", { style: { color: 'var(--eop-text-muted, #666)' } }, it.detail), it.url ? React.createElement("a", { href: it.url, style: { marginLeft: '6px', whiteSpace: 'nowrap' } }, "Open its settings") : null)));
+        return (React.createElement("li", { key: i, style: { display: 'flex', gap: '10px', alignItems: 'flex-start' } }, React.createElement("span", { style: { width: 7, height: 7, borderRadius: '50%', background: k.dot, flexShrink: 0, marginTop: '6px' }, title: k.label }), React.createElement("div", null, React.createElement("strong", null, it.title), " — ", React.createElement("span", { style: { color: 'var(--eop-text-muted, #666)' } }, it.detail), it.url ? React.createElement("a", { href: it.url, style: { marginLeft: '6px', whiteSpace: 'nowrap' } }, "Open its settings") : null, it.kind === 'stale' && it.keys && it.keys.length && saveMany
+            ? React.createElement("div", { style: { marginTop: '6px' } }, React.createElement("button", { type: "button", className: "eop-btn eop-btn--soft eop-btn--sm", onClick: () => turnOn(it.keys), disabled: busy }, it.keys.length > 1 ? 'Turn them back on' : 'Turn it back on'))
+            : null)));
     }))));
 }
 // ── Sidebar group ──
 function NavGroup({ g, tab, switchTab, cloudOn }) {
-    return (React.createElement("div", { className: "eop-nav__group" }, g.group && React.createElement("div", { className: "eop-nav__group-label" }, g.group), g.items.map((item) => (React.createElement("a", { href: "#", key: item.key, className: `eop-tab eop-nav__item ${tab === item.key ? 'active' : ''}`, "data-tab": item.key, onClick: (e) => { e.preventDefault(); switchTab(item.key); } }, React.createElement(Icon, { id: item.icon }), React.createElement("span", null, item.label), item.key === 'flux' && cloudOn !== null && React.createElement("span", { className: 'eop-navchip' + (cloudOn ? ' eop-navchip--on' : '') }, cloudOn ? 'On' : 'Off'))))));
+    return (React.createElement("div", { className: "eop-nav__group" }, g.group && React.createElement("div", { className: "eop-nav__group-label" }, g.group), g.items.map((item) => (React.createElement("a", { href: "#", key: item.key, className: `eop-tab eop-nav__item ${tab === item.key ? 'active' : ''}`, "data-tab": item.key, onClick: (e) => { e.preventDefault(); switchTab(item.key); } }, React.createElement(Icon, { id: item.icon }), React.createElement("span", null, item.label), item.key === 'flux' && cloudOn !== null && React.createElement("span", { className: 'eop-navchip' + (cloudOn === 'try' ? ' eop-navchip--try' : cloudOn ? ' eop-navchip--on' : '') }, cloudOn === 'try' ? 'Try' : cloudOn ? 'On' : 'Off'))))));
 }
 function FixNextCard({ psiData, dev, switchTab, settings }) {
     const [showAll, setShowAll] = useState(false);
@@ -654,7 +793,9 @@ function FixNextCard({ psiData, dev, switchTab, settings }) {
         // Only shown when the feature is ALREADY on and the audit still
         // fails. That is the genuinely useful case — a bare "Review
         // settings" button with no reason would just puzzle the user.
-        r.state === 'tune' && r.note && createElement('div', {
+        // (2.9.0) Video-player rows explain themselves in both states: the
+        // title says "unused JavaScript", the fix is Lazy Load for iframes.
+        (r.state === 'tune' || r.video) && r.note && createElement('div', {
             style: { fontSize: '11.5px', color: 'var(--eop-text-muted, #475569)', marginTop: '6px', lineHeight: 1.45 }
         }, r.note)), createElement('button', {
             type: 'button',
@@ -670,7 +811,7 @@ function FixNextCard({ psiData, dev, switchTab, settings }) {
     }
     return createElement('div', { className: 'eop-card' }, header, body);
 }
-function DashboardPanel({ settings, stats, modules, switchTab, latestStats, showToast, psiData, refreshPsi }) {
+function DashboardPanel({ settings, stats, modules, switchTab, latestStats, showToast, psiData, refreshPsi, cloud, saveMany }) {
     const [psiDev, setPsiDev] = useState('mobile'); // (2.6.0) shared by the score panel and the fix-next card
     const baselineKicked = useRef(false);
     useEffect(() => {
@@ -784,7 +925,7 @@ function DashboardPanel({ settings, stats, modules, switchTab, latestStats, show
         kpiClass = 'is-brand';
     }
     const ps = liveStats?.preload_status || {};
-    return (React.createElement("div", { style: { display: "block" }, className: "eop-panel", id: "eop-panel-dashboard" }, React.createElement("header", { className: "eop-page-header" }, React.createElement("h1", { className: "eop-page-title" }, "Performance overview"), React.createElement("p", { className: "eop-page-desc" }, "A glance at your cache, active modules and recent activity. Use the quick actions on the right to clear or warm the cache.")), React.createElement(PsiBenchmark, { showToast: showToast, data: psiData, refresh: refreshPsi, onCloudways: onCloudways, dev: psiDev, setDev: setPsiDev, settings: settings }), React.createElement("div", { className: "eop-kpi-strip" }, React.createElement("div", { className: "eop-metric" }, React.createElement("div", { className: "eop-metric__label" }, "Pages cached"), React.createElement("div", { className: `eop-metric__value ${cacheOn ? 'is-brand' : ''}`, id: "eop-pages-cached" }, (liveStats?.pages_label != null && liveStats.pages_label !== "") ? liveStats.pages_label : nf(liveStats?.pages)), 
+    return (React.createElement("div", { style: { display: "block" }, className: "eop-panel", id: "eop-panel-dashboard" }, React.createElement("header", { className: "eop-page-header" }, React.createElement("h1", { className: "eop-page-title" }, "Performance overview"), React.createElement("p", { className: "eop-page-desc" }, "A glance at your cache, active modules and recent activity. Use the quick actions on the right to clear or warm the cache.")), React.createElement(PsiBenchmark, { showToast: showToast, data: psiData, refresh: refreshPsi, onCloudways: onCloudways, dev: psiDev, setDev: setPsiDev, settings: settings, cloud: cloud, switchTab: switchTab }), React.createElement("div", { className: "eop-kpi-strip" }, React.createElement("div", { className: "eop-metric" }, React.createElement("div", { className: "eop-metric__label" }, "Pages cached"), React.createElement("div", { className: `eop-metric__value ${cacheOn ? 'is-brand' : ''}`, id: "eop-pages-cached" }, (liveStats?.pages_label != null && liveStats.pages_label !== "") ? liveStats.pages_label : nf(liveStats?.pages)), 
     // (2.6.0) With separate mobile cache on, one URL has several
     // variant files on disk but counts once — which is what the
     // number means and what get_stats() computes.
@@ -799,17 +940,13 @@ function DashboardPanel({ settings, stats, modules, switchTab, latestStats, show
     // get_module_statuses() still feeds `modules` either way.
     SHOW_FEATURE_STATUS_CARD
         ? React.createElement("div", { className: "eop-card" }, React.createElement("div", { className: "eop-card__header" }, React.createElement("div", null, React.createElement("div", { className: "eop-card__kicker" }, "Key Features"), React.createElement("div", { className: "eop-card__title" }, "Feature status"))), React.createElement("div", { className: "eop-module-list" }, (modules || []).map((m) => (React.createElement("div", { className: "eop-module", key: m.opt, style: { cursor: 'pointer' }, onClick: () => switchTab(m.tab, m.sub || undefined) }, React.createElement("div", { className: "eop-module__left" }, React.createElement("span", { className: "eop-switch eop-switch--readonly", "aria-hidden": "true" }, React.createElement("input", { type: "checkbox", disabled: true, checked: m.enabled }), React.createElement("span", null)), React.createElement("div", null, React.createElement("div", { className: "eop-module__title" }, m.title))), React.createElement("span", { className: "eop-module__link" }, React.createElement(Icon, { id: "chev-right", cls: "eop-icon eop-icon--sm" })))))))
-        : React.createElement(FixNextCard, { psiData: psiData, dev: psiDev, switchTab: switchTab, settings: settings }), React.createElement("div", { className: "eop-card" }, React.createElement("div", { className: "eop-card__header" }, React.createElement("div", null, React.createElement("div", { className: "eop-card__kicker" }, "Operations"), React.createElement("div", { className: "eop-card__title" }, "Quick actions"))), cacheOn && preloadOn && React.createElement(React.Fragment, null, React.createElement("button", { type: "button", className: "eop-btn eop-btn--primary eop-btn--full", disabled: !!busy, "aria-busy": busy === 'preload', onClick: startPreload }, React.createElement("span", { className: "eop-btn-icon" }, React.createElement(Icon, { id: "refresh" })), React.createElement("span", { className: "eop-btn-label" }, "Preload Cache"), React.createElement("span", { className: "eop-btn-spinner" })), React.createElement("button", { type: "button", className: "eop-btn eop-btn--ghost eop-btn--full", disabled: !!busy, "aria-busy": busy === 'both', onClick: clearAndPreload }, React.createElement("span", { className: "eop-btn-icon" }, React.createElement(Icon, { id: "trash" })), React.createElement("span", { className: "eop-btn-label" }, "Clear Cache & Preload"), React.createElement("span", { className: "eop-btn-spinner" })), cfConnected && React.createElement("button", { type: "button", className: "eop-btn eop-btn--ghost eop-btn--full", disabled: !!busy, "aria-busy": busy === 'cf', onClick: clearCfCache }, React.createElement("span", { className: "eop-btn-icon" }, React.createElement(Icon, { id: "cloud" })), React.createElement("span", { className: "eop-btn-label" }, "Clear Cloudflare Cache"), React.createElement("span", { className: "eop-btn-spinner" })), ps.status === 'paused' && React.createElement("div", { className: "eop-action-status", style: { color: '#d97706' } }, "Paused — server busy", ps.paused_reason ? ` (${ps.paused_reason})` : '', ". Resumes automatically.")), cacheOn && !preloadOn && React.createElement(React.Fragment, null, React.createElement("button", { type: "button", className: "eop-btn eop-btn--primary eop-btn--full", disabled: !!busy, onClick: clearCache }, React.createElement("span", { className: "eop-btn-icon" }, React.createElement(Icon, { id: "trash" })), React.createElement("span", { className: "eop-btn-label" }, "Clear Cache"), React.createElement("span", { className: "eop-btn-spinner" })), cfConnected && React.createElement("button", { type: "button", className: "eop-btn eop-btn--ghost eop-btn--full", disabled: !!busy, "aria-busy": busy === 'cf', onClick: clearCfCache }, React.createElement("span", { className: "eop-btn-icon" }, React.createElement(Icon, { id: "cloud" })), React.createElement("span", { className: "eop-btn-label" }, "Clear Cloudflare Cache"), React.createElement("span", { className: "eop-btn-spinner" }))), !cacheOn && React.createElement("div", { className: "eop-empty-state" }, React.createElement("div", { className: "eop-empty-state__icon" }, React.createElement(Icon, { id: "info" })), React.createElement("div", { className: "eop-empty-state__text" }, "Enable Page Cache in the Cache menu to access quick actions."), React.createElement("a", { href: "#", className: "eop-tab eop-btn eop-btn--soft eop-btn--sm", onClick: (e) => { e.preventDefault(); switchTab('cache', 'page-cache'); } }, "Go to Cache")), React.createElement("div", { id: "eop-action-msg", className: "eop-action-msg", style: { color: actionMsg.ok === false ? 'var(--eop-danger)' : actionMsg.ok === true ? 'var(--eop-success)' : 'var(--eop-text-muted)' } }, actionMsg.text), 
-    // Pro upgrade card — inside the Quick actions card, below the buttons.
-    // Hidden once connected, and once the mobile "after" score is
-    // already 90+: the card's pitch is a 90+ score.
-    (settings.easyopt_cloud_account || Number(settings.easyopt_fluxcdn_verified) === 1 || (psiData?.results?.mobile?.after?.score ?? 0) >= 90) ? null : React.createElement("div", { className: "eop-upsell eop-upsell--dash" }, React.createElement("div", { className: "eop-upsell__tag" }, "⚡ Pro"), React.createElement("div", { className: "eop-upsell__title" }, "Unlock the edge"), React.createElement("div", { className: "eop-upsell__body" }, "Guaranteed 90+ PageSpeed. Images, CSS, JS & fonts served from 119 locations."), React.createElement("button", { type: "button", className: "eop-upsell__btn", onClick: () => switchTab('flux') }, "Unlock 90+ PageSpeed Now")))), (() => {
+        : React.createElement(FixNextCard, { psiData: psiData, dev: psiDev, switchTab: switchTab, settings: settings }), React.createElement("div", { className: "eop-card" }, React.createElement("div", { className: "eop-card__header" }, React.createElement("div", null, React.createElement("div", { className: "eop-card__kicker" }, "Operations"), React.createElement("div", { className: "eop-card__title" }, "Quick actions"))), cacheOn && preloadOn && React.createElement(React.Fragment, null, React.createElement("button", { type: "button", className: "eop-btn eop-btn--primary eop-btn--full", disabled: !!busy, "aria-busy": busy === 'preload', onClick: startPreload }, React.createElement("span", { className: "eop-btn-icon" }, React.createElement(Icon, { id: "refresh" })), React.createElement("span", { className: "eop-btn-label" }, "Preload Cache"), React.createElement("span", { className: "eop-btn-spinner" })), React.createElement("button", { type: "button", className: "eop-btn eop-btn--ghost eop-btn--full", disabled: !!busy, "aria-busy": busy === 'both', onClick: clearAndPreload }, React.createElement("span", { className: "eop-btn-icon" }, React.createElement(Icon, { id: "trash" })), React.createElement("span", { className: "eop-btn-label" }, "Clear Cache & Preload"), React.createElement("span", { className: "eop-btn-spinner" })), cfConnected && React.createElement("button", { type: "button", className: "eop-btn eop-btn--ghost eop-btn--full", disabled: !!busy, "aria-busy": busy === 'cf', onClick: clearCfCache }, React.createElement("span", { className: "eop-btn-icon" }, React.createElement(Icon, { id: "cloud" })), React.createElement("span", { className: "eop-btn-label" }, "Clear Cloudflare Cache"), React.createElement("span", { className: "eop-btn-spinner" })), ps.status === 'paused' && React.createElement("div", { className: "eop-action-status", style: { color: '#d97706' } }, "Paused — server busy", ps.paused_reason ? ` (${ps.paused_reason})` : '', ". Resumes automatically.")), cacheOn && !preloadOn && React.createElement(React.Fragment, null, React.createElement("button", { type: "button", className: "eop-btn eop-btn--primary eop-btn--full", disabled: !!busy, onClick: clearCache }, React.createElement("span", { className: "eop-btn-icon" }, React.createElement(Icon, { id: "trash" })), React.createElement("span", { className: "eop-btn-label" }, "Clear Cache"), React.createElement("span", { className: "eop-btn-spinner" })), cfConnected && React.createElement("button", { type: "button", className: "eop-btn eop-btn--ghost eop-btn--full", disabled: !!busy, "aria-busy": busy === 'cf', onClick: clearCfCache }, React.createElement("span", { className: "eop-btn-icon" }, React.createElement(Icon, { id: "cloud" })), React.createElement("span", { className: "eop-btn-label" }, "Clear Cloudflare Cache"), React.createElement("span", { className: "eop-btn-spinner" }))), !cacheOn && React.createElement("div", { className: "eop-empty-state" }, React.createElement("div", { className: "eop-empty-state__icon" }, React.createElement(Icon, { id: "info" })), React.createElement("div", { className: "eop-empty-state__text" }, "Enable Page Cache in the Cache menu to access quick actions."), React.createElement("a", { href: "#", className: "eop-tab eop-btn eop-btn--soft eop-btn--sm", onClick: (e) => { e.preventDefault(); switchTab('cache', 'page-cache'); } }, "Go to Cache")), React.createElement("div", { id: "eop-action-msg", className: "eop-action-msg", style: { color: actionMsg.ok === false ? 'var(--eop-danger)' : actionMsg.ok === true ? 'var(--eop-success)' : 'var(--eop-text-muted)' } }, actionMsg.text))), (() => {
         const sc = liveStats?.server_cache;
         const layers = sc?.layers || [];
         if (!layers.length)
             return null;
         return (React.createElement("div", { className: "eop-card", style: { marginTop: '16px' } }, React.createElement("div", { className: "eop-card__header" }, React.createElement("div", null, React.createElement("div", { className: "eop-card__kicker" }, "Server Environment"), React.createElement("div", { className: "eop-card__title" }, "Detected server caches (", layers.length, ")"))), React.createElement("p", { className: "description", style: { margin: '0 0 12px' } }, "These server-side caches are automatically purged when you clear all cache. Per-URL purges (on post save) only target the changed URL."), React.createElement("div", { style: { display: 'flex', flexWrap: 'wrap', gap: '8px' } }, layers.map((l) => (React.createElement("span", { key: l.key, style: { display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '5px 12px', borderRadius: '6px', background: 'var(--eop-bg-subtle, #f0f0f0)', fontSize: '13px', fontWeight: 500, color: 'var(--eop-text, #333)' } }, React.createElement("span", { style: { width: 7, height: 7, borderRadius: '50%', background: 'var(--eop-success, #22c55e)', flexShrink: 0 } }), l.label))))));
-    })(), React.createElement(CompatibilityCard, null)));
+    })(), React.createElement(CompatibilityCard, { saveMany: saveMany, showToast: showToast })));
 }
 // ═══════════════════════════════════════════════════
 //  CACHE PANEL — 3-col excludes + collapsible help
@@ -818,14 +955,18 @@ function CachePanel({ settings, onChange }) {
     const on = Number(settings.easyopt_cache) === 1;
     const loggedIn = Number(settings.easyopt_cache_logged_in) === 1;
     const perUser = Number(settings.easyopt_cache_logged_in_per_user) === 1;
-    return (React.createElement(CardPage, { id: "cache" }, React.createElement(MasterCard, { name: "easyopt_cache", title: "Enable Page Cache", settings: settings, onChange: onChange, always: React.createElement(Collapsible, { title: "How does page caching work?" }, React.createElement("p", null, "Without caching, WordPress builds every page from scratch on each visit, even when nothing changed. With caching on, the first visit saves a ready-made copy and every later visitor gets it instantly. Pages can go from 500 ms+ to under 10 ms. Cart, checkout and My Account are never cached."), React.createElement("p", null, React.createElement("strong", null, "Apache (.htaccess) mode"), " serves cached pages before WordPress loads — fastest, Apache servers only. ", React.createElement("strong", null, "PHP mode"), " works on every server, with a tiny PHP step first. Both give visitors the same page.")) }, React.createElement(SelectField, { name: "easyopt_cache_mode", label: "Serving Mode", settings: settings, onChange: onChange, options: [
+    return (React.createElement(CardPage, { id: "cache" }, React.createElement(MasterCard, { name: "easyopt_cache", title: "Enable Page Cache", settings: settings, onChange: onChange, always: React.createElement(Collapsible, { title: "How does page caching work?" }, React.createElement("p", null, "Without caching, WordPress builds every page from scratch on each visit, even when nothing changed. With caching on, the first visit saves a ready-made copy and every later visitor gets it instantly. Pages can go from 500 ms+ to under 10 ms. Cart, checkout and My Account are never cached."), React.createElement("p", null, React.createElement("strong", null, "Apache (.htaccess) mode"), " serves cached pages before WordPress loads — fastest, Apache servers only. ", React.createElement("strong", null, "PHP mode"), " works on every server, with a tiny PHP step first. Both give visitors the same page.")) }, 
+    // (2.9.0) WordPress.com caches pages itself; ours would never be served there.
+    CFG().hostServesPages && React.createElement(InfoNote, null, "Your site is on WordPress.com, which caches pages itself. Easy Optimizer still optimizes every page, and WordPress.com caches the optimized copy, so this plugin's own cache files are not used here."), 
+    // (2.9.0) The blank-page safety switch is on: say so, not only in the log.
+    Number(CFG().livePausedUntil) > 0 && React.createElement(InfoNote, null, "On-visit optimization is paused until ", new Date(Number(CFG().livePausedUntil) * 1000).toLocaleString(), ". Warm-up got blank pages back from your site several times, so pages are optimized during warm-up instead. It turns back on by itself when a warm-up check passes."), React.createElement(SelectField, { name: "easyopt_cache_mode", label: "Serving Mode", settings: settings, onChange: onChange, options: [
             { value: 'php', label: 'PHP (works everywhere)' },
             { value: 'htaccess', label: '.htaccess (Apache servers, fastest)', disabled: !CFG().isApache },
         ] }), React.createElement(SelectField, { name: "easyopt_cache_ttl", label: "Cache Lifetime", settings: settings, onChange: onChange, options: [
             { value: '0', label: 'Until cleared (recommended)' },
             { value: '3600', label: '1 Hour' }, { value: '43200', label: '12 Hours' },
             { value: '86400', label: '1 Day' }, { value: '604800', label: '1 Week' },
-        ] }), React.createElement(Check, { name: "easyopt_cache_separate_mobile", label: "Separate Mobile Cache", bold: true, settings: settings, onChange: onChange, desc: "Only needed if your theme shows phones a different page." }), React.createElement(Check, { name: "easyopt_cache_logged_in", label: "Cache for Logged-in Users", bold: true, settings: settings, onChange: onChange, desc: perUser ? "Logged-in visitors get cached pages too." : "Not for sites that show personal info.", caution: loggedIn && !perUser ? "Logged-in users with the same role (e.g. all Customers) share one cached copy. Carts, account pages or “Hello, Sam” could show one user's details to another, so only turn this on if logged-in pages are the same for everyone." : null }), loggedIn && React.createElement(Check, { name: "easyopt_cache_logged_in_per_user", label: "Separate Cache for Each User", bold: true, settings: settings, onChange: onChange, desc: "Each logged-in user gets their own cached copy, so no one sees another user's details. Uses more disk space." })), on && React.createElement(Card, { title: "Browser delivery" }, React.createElement(Check, { name: "easyopt_cache_browser_caching", label: "Browser Caching", bold: true, settings: settings, onChange: onChange, desc: "Lets browsers keep your images, CSS, JS and fonts for faster repeat visits." }), React.createElement(Check, { name: "easyopt_cache_gzip", label: "Gzip / Brotli Compression", bold: true, settings: settings, onChange: onChange, desc: "Shrinks pages, CSS, JS and fonts before sending them, so they download faster." })), 
+        ] }), React.createElement(Check, { name: "easyopt_cache_visitor_nonces", label: "Longer-lasting visitor nonces", bold: true, settings: settings, onChange: onChange, desc: "Keeps nonce buttons working on older cached pages. Only affects logged-out visitors." }), React.createElement(Check, { name: "easyopt_cache_separate_mobile", label: "Separate Mobile Cache", bold: true, settings: settings, onChange: onChange, desc: "Only needed if your theme shows phones a different page." }), React.createElement(Check, { name: "easyopt_cache_logged_in", label: "Cache for Logged-in Users", bold: true, settings: settings, onChange: onChange, desc: perUser ? "Logged-in visitors get cached pages too." : "Not for sites that show personal info.", caution: loggedIn && !perUser ? "Logged-in users with the same role (e.g. all Customers) share one cached copy. Carts, account pages or “Hello, Sam” could show one user's details to another, so only turn this on if logged-in pages are the same for everyone." : null }), loggedIn && React.createElement(Check, { name: "easyopt_cache_logged_in_per_user", label: "Separate Cache for Each User", bold: true, settings: settings, onChange: onChange, desc: "Each logged-in user gets their own cached copy, so no one sees another user's details. Uses more disk space." })), on && React.createElement(Card, { title: "Browser delivery" }, React.createElement(Check, { name: "easyopt_cache_browser_caching", label: "Browser Caching", bold: true, settings: settings, onChange: onChange, desc: "Lets browsers keep your images, CSS, JS and fonts for faster repeat visits." }), React.createElement(Check, { name: "easyopt_cache_gzip", label: "Gzip / Brotli Compression", bold: true, settings: settings, onChange: onChange, desc: "Shrinks pages, CSS, JS and fonts before sending them, so they download faster." })), 
     // Preconnect works with Page Cache off too, so it is not inside the cards that need it.
     React.createElement(MasterCard, { name: "easyopt_preconnect", title: "Preconnect", desc: "Connects early to outside services like Google Fonts and CDNs, so their files load sooner.", settings: settings, onChange: onChange }), (on && !CFG().isApache && CFG().nginxSnippet && String(settings.easyopt_cache_mode || 'php') === 'php') ? React.createElement("section", { className: "eop-set" }, React.createElement(Collapsible, { title: "Advanced: optional Nginx server rules", defaultOpen: false }, React.createElement("p", { className: "description" }, "Your cache is already working — nothing here is required. These optional rules let Nginx serve cached pages without starting PHP, which helps on busy sites. Many managed hosts don't allow server changes; if yours doesn't, just ignore this."), React.createElement("textarea", { readOnly: true, value: CFG().nginxSnippet, onFocus: (e) => e.target.select(), spellCheck: false, style: { width: '100%', minHeight: '200px', fontFamily: 'monospace', fontSize: '12px', marginTop: '8px' } }), React.createElement("p", { className: "description", style: { marginTop: '6px' } }, "Not sure? Send this to your host — it's a standard server-block change."))) : null));
 }
@@ -900,99 +1041,193 @@ function CacheRulesPanel({ settings, onChange, switchTab }) {
 // (2.8.0) One-click Delay exclusions. Nothing is ticked for anyone; plugin
 // and theme rows only appear when that plugin or theme is active. Ticked ids
 // that are no longer offered (plugin deactivated) are kept as they are.
-// Analytics & Ads is the long list every site gets, so it stays shut until asked.
+// (2.9.0) Presets only, closed until asked. Your own file names live under
+// "More exclusions and advanced"; External scripts only is a choice above.
 const ONECLICK_GROUPS = [
-    { key: 'themes', label: 'Theme on this site' },
-    { key: 'plugins', label: 'Plugins on this site' },
-    { key: 'analytics', label: 'Exclude Analytics & Ads', collapsed: true },
+    { key: 'themes', label: 'Theme' },
+    { key: 'plugins', label: 'Plugins' },
+    { key: 'analytics', label: 'Analytics and ads' },
 ];
 function DelayOneclick({ settings, onChange }) {
     const items = CFG().delayOneclick || [];
     const picked = String(settings.easyopt_delay_js_oneclick || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-    const ext = Number(settings.easyopt_delay_js_external_only) === 1;
-    const [open, setOpen] = useState(true);
-    const [shown, setShown] = useState({});
+    // (2.9.0) Exclude jQuery from Delay lives here; Defer has its own.
+    const jq = Number(settings.easyopt_delay_js_exclude_jquery) === 1;
+    const [open, setOpen] = useState(false);
     const toggle = (id) => {
         const next = picked.includes(id) ? picked.filter(p => p !== id) : picked.concat(id);
         onChange('easyopt_delay_js_oneclick', next.join('\n'));
     };
-    const count = items.filter(it => picked.includes(it.id)).length + (ext ? 1 : 0);
+    const count = items.filter(it => picked.includes(it.id)).length + (jq ? 1 : 0);
     const grid = (rows) => React.createElement("div", { className: "eop-oneclick__grid" }, rows.map(it => (React.createElement("label", { key: it.id }, React.createElement("input", { type: "checkbox", checked: picked.includes(it.id), onChange: () => toggle(it.id) }), React.createElement("span", null, it.label)))));
-    return (React.createElement("div", { className: "eop-oneclick" }, React.createElement("button", { type: "button", className: "eop-oneclick__head", "aria-expanded": open ? 'true' : 'false', onClick: () => setOpen(!open) }, React.createElement("strong", null, "One-click exclusions"), React.createElement(CardBadge, { tone: count ? 'info' : 'muted', text: count ? `${count} selected` : 'None selected' }), React.createElement(Icon, { id: open ? 'chev-down' : 'chev-right', cls: "eop-icon eop-icon--xs" })), open && React.createElement(Fragment, null, React.createElement("p", { className: "description" }, "Turn one on to exclude it from Delay, along with the scripts it needs. Use it for things that must work before the first click or scroll: visitor counting, a cookie banner, a slider at the top of the page."), React.createElement(Check, { name: "easyopt_delay_js_external_only", label: "Delay external scripts only", badge: React.createElement(CardBadge, { tone: "success", text: "Safest" }), bold: true, settings: settings, onChange: onChange, desc: "Scripts from other sites (analytics, ads, chat) wait for the first click or scroll. Your theme, plugins, WordPress and jQuery run as normal. Tracking snippets in the page stay delayed. Much less likely to break anything, but smaller score gains." }), ext && React.createElement("p", { className: "description" }, "With this on, your theme and plugins already run as normal, so most switches below change nothing. They still help with parts loaded from other sites, like a cookie banner."), ONECLICK_GROUPS.map(g => {
+    return (React.createElement("div", { className: "eop-oneclick" }, React.createElement("button", { type: "button", className: "eop-oneclick__head", "aria-expanded": open ? 'true' : 'false', onClick: () => setOpen(!open) }, React.createElement("strong", null, "One-click exclusions"), React.createElement(CardBadge, { tone: count ? 'info' : 'muted', text: count ? `${count} selected` : 'None selected' }), React.createElement(Icon, { id: open ? 'chev-down' : 'chev-right', cls: "eop-icon eop-icon--xs" })), open && React.createElement(Fragment, null, React.createElement("p", { className: "eop-help" }, "Turn one on to keep it working before the first tap. The scripts it needs are kept out too."), React.createElement("div", { className: "eop-oneclick__group" }, React.createElement("div", { className: "eop-oneclick__label" }, "WordPress"), React.createElement("div", { className: "eop-oneclick__grid" }, React.createElement("label", null, React.createElement("input", { type: "checkbox", checked: jq, onChange: () => onChange('easyopt_delay_js_exclude_jquery', jq ? '0' : '1') }), React.createElement("span", null, "jQuery and WordPress core scripts")))), ONECLICK_GROUPS.map(g => {
         const rows = items.filter(it => it.group === g.key);
         if (!rows.length)
             return null;
-        if (!g.collapsed)
-            return (React.createElement("div", { key: g.key, className: "eop-oneclick__group" }, React.createElement("div", { className: "eop-oneclick__label" }, g.label), grid(rows)));
-        const on = rows.filter(it => picked.includes(it.id)).length;
-        return (React.createElement("div", { key: g.key, className: "eop-oneclick__group eop-oneclick__group--fold" }, React.createElement("button", { type: "button", className: "eop-oneclick__fold", "aria-expanded": shown[g.key] ? 'true' : 'false', onClick: () => setShown({ ...shown, [g.key]: !shown[g.key] }) }, React.createElement("span", { className: "eop-oneclick__label" }, g.label), on > 0 && React.createElement(CardBadge, { tone: "info", text: `${on} on` }), React.createElement(Icon, { id: shown[g.key] ? 'minus' : 'plus', cls: "eop-icon eop-icon--xs" })), shown[g.key] && grid(rows)));
+        return (React.createElement("div", { key: g.key, className: "eop-oneclick__group" }, React.createElement("div", { className: "eop-oneclick__label" }, g.label), grid(rows)));
     }))));
 }
+// (2.9.0) Radio cards: one short line each, a Free / Pro / advice badge.
+// A locked card (Pro without a licence) opens the Pro pop-up instead.
+function OptionCards({ value, options, onPick }) {
+    return React.createElement("div", { className: "eop-opts" + (options.length === 2 ? " eop-opts--2" : ""), role: "radiogroup" }, options.map((o) => React.createElement("button", { key: o.value, type: "button", role: "radio", "aria-checked": value === o.value ? 'true' : 'false',
+        className: "eop-opt" + (value === o.value ? ' is-on' : '') + (o.locked ? ' is-locked' : ''), onClick: () => onPick(o.value) }, React.createElement("span", { className: "eop-opt__hd" }, React.createElement("span", { className: "eop-opt__radio" }), React.createElement("b", null, o.label), o.tag && React.createElement("span", { className: "eop-badge eop-badge-" + (o.tone || 'muted') }, o.locked && React.createElement(Icon, { id: "lock", cls: "eop-icon eop-icon--xs" }), o.tag)), React.createElement("span", { className: "eop-opt__line" }, o.line))));
+}
+function InfoNote({ children }) {
+    return React.createElement("p", { className: "eop-note" }, React.createElement(Icon, { id: "info", cls: "eop-icon eop-icon--xs" }), React.createElement("span", null, children));
+}
+// How many entries a set of one-per-line lists holds, for a folded section's badge.
+const listCount = (settings, names) => names.reduce((n, k) => n + String(settings[k] || '').split(/\r?\n/).filter((v) => v.trim()).length, 0);
 // What the two toggles add up to. Defer marks every script it doesn't exclude;
 // Delay then holds back the ones it doesn't exclude, keeping Defer's order.
+// (2.9.0) Labels only; what each one means is in its tooltip.
 function ScriptsFlow({ delay, defer, external }) {
-    const delayed = { tag: 'Delayed', tone: 'delayed', what: 'Wait for the first click, scroll or keypress.' };
-    const deferred = { tag: 'Deferred', tone: 'deferred', what: 'Download alongside the page, then run once the HTML is read.' };
-    const normal = { tag: 'Runs as normal', tone: 'normal', what: 'Loads and runs where it sits in the page.' };
-    const steps = delay && external ? (defer ? [['External scripts', delayed], ["Your site's scripts", deferred], ['Excluded from Defer', normal]] : [['External scripts', delayed], ["Your site's scripts", normal]])
-        : delay && defer ? [['Most scripts', delayed], ['Excluded from Delay', deferred], ['Excluded from both', normal]]
-            : delay ? [['Most scripts', delayed], ['Excluded from Delay', normal]]
-                : defer ? [['Most scripts', deferred], ['Excluded from Defer', normal]]
-                    : [['All scripts', { ...normal, what: 'Nothing is held back. Turn on Defer or Delay below.' }]];
-    return React.createElement("div", { className: "eop-flow" }, steps.map(([who, s]) => (React.createElement("div", { key: who, className: "eop-flow__step" }, React.createElement("div", { className: "eop-flow__who" }, who), React.createElement("span", { className: "eop-flow__tag eop-flow__tag--" + s.tone }, s.tag), React.createElement("div", { className: "eop-flow__what" }, s.what)))));
+    const delayed = { tag: 'Delayed', tone: 'delayed', what: 'Waits for the first tap, scroll or key.' };
+    const deferred = { tag: 'Deferred', tone: 'deferred', what: 'Downloads with the page, runs once it is read.' };
+    const normal = { tag: 'Normal', tone: 'normal', what: 'Loads and runs where it sits.' };
+    const steps = delay && external ? (defer ? [['External scripts', delayed], ["Your site's scripts", deferred], ['Kept out of Defer', normal]] : [['External scripts', delayed], ["Your site's scripts", normal]])
+        : delay && defer ? [['Most scripts', delayed], ['Kept out of Delay', deferred], ['Kept out of both', normal]]
+            : delay ? [['Most scripts', delayed], ['Kept out of Delay', normal]]
+                : defer ? [['Most scripts', deferred], ['Kept out of Defer', normal]]
+                    : [['All scripts', { ...normal, what: 'Nothing is held back. Turn on Delay or Defer below.' }]];
+    return React.createElement("div", { className: "eop-flow" }, steps.map(([who, s]) => (React.createElement("div", { key: who, className: "eop-flow__step" }, React.createElement("div", { className: "eop-flow__who" }, who), React.createElement("span", { className: "eop-flow__tag eop-flow__tag--" + s.tone, title: s.what }, s.tag)))));
 }
 function JsSubPanel({ settings, onChange, switchTab }) {
     // (2.8.0) Delay and Defer are two engines with their own toggles and
     // exclusion lists, and can run together: Defer runs first and defers
     // every script it doesn't exclude, then Delay holds back its share and
-    // keeps their defer order. Exclude jQuery and Exclude URLs are shared. The old Method dropdown is gone; a site that used
+    // keeps their defer order. The old Method dropdown is gone; a site that used
     // "Defer" is migrated to the Defer toggle with the same exclusions.
+    // (2.9.0) Order Minify → Delay → Defer. Each engine has its own Exclude
+    // jQuery and Exclude URLs (Delay's jQuery is a one-click exclusion).
+    // Delay starts with which scripts wait: External scripts only or All.
     const dj = Number(settings.easyopt_delay_js) === 1;
     const df = Number(settings.easyopt_defer_js) === 1;
-    const jq = Number(settings.easyopt_delay_js_exclude_jquery) === 1;
     const ext = Number(settings.easyopt_delay_js_external_only) === 1;
-    return (React.createElement(CardPage, { id: "js" }, React.createElement(Card, { title: "What happens to your scripts", action: React.createElement("button", { type: "button", className: "eop-btn eop-btn--ghost eop-btn--sm", title: "Test a page at desktop and phone width and see any JavaScript errors.", onClick: () => switchTab('diagnostics', 'inspector') }, React.createElement(Icon, { id: "info", cls: "eop-icon eop-icon--sm" }), "URL Inspector") }, React.createElement(ScriptsFlow, { delay: dj, defer: df, external: ext }), (dj || df) && jq && React.createElement("p", { className: "description", style: { marginTop: '10px' } }, "jQuery and WordPress core scripts keep running normally while Exclude jQuery is on."), React.createElement(Collapsible, { title: "Delay vs Defer — what's the difference?" }, React.createElement("p", null, React.createElement("strong", null, "Delay JavaScript Execution"), " makes scripts wait until the visitor clicks, scrolls or presses a key. This gives the best PageSpeed scores, because the browser can focus on showing the page. But it can break things that must work right away: sliders, analytics, popups and checkout payment buttons."), React.createElement("p", null, React.createElement("strong", null, "Defer JavaScript"), " adds the standard HTML ", React.createElement("code", null, "defer"), " attribute to scripts. They download alongside the page and run once the HTML is read, without waiting for a click. The speed gain is smaller. Scripts known to break when deferred are left alone, and page code that uses jQuery waits for it."), React.createElement("p", null, React.createElement("strong", null, "Both together:"), " delayed scripts run in Defer's order, and scripts you exclude from Delay are still deferred unless you exclude them from Defer too."), React.createElement("p", null, React.createElement("strong", null, "Recommendation:"), " Start with Defer. If your site works fine, add Delay for better scores. Always test checkout and contact forms after a change."))), React.createElement(MasterCard, { name: "easyopt_defer_js", title: "Defer JavaScript", badge: React.createElement(CardBadge, { text: "Start here" }), desc: "Adds the browser's standard defer attribute to script files, so they download alongside the page and run once the HTML is read.", settings: settings, onChange: onChange }, React.createElement(PopupField, { name: "easyopt_defer_js_exclude", title: "Exclude from Defer", help: "Script file names or URLs to keep out of Defer (one per line). * matches anything.", placeholder: "jquery.min.js\nmaps.googleapis.com", value: settings.easyopt_defer_js_exclude, onChange: onChange })), React.createElement(MasterCard, { name: "easyopt_delay_js", title: "Delay JavaScript Execution", badge: React.createElement(CardBadge, { text: "Best scores" }), desc: "Makes scripts wait until the visitor clicks, scrolls or presses a key. Best scores, but the most likely to break sliders, popups or checkout, so test them.", settings: settings, onChange: onChange }, React.createElement(DelayOneclick, { settings: settings, onChange: onChange }), React.createElement(PopupGrid, { entries: [
-            { name: 'easyopt_delay_js_exclude', title: 'Exclude from Delay', help: 'Script file names, URLs or code snippets to keep out of Delay (one per line). * matches anything. Scripts they depend on are kept out too.', placeholder: "jquery.min.js\ngtag/js\nwoocommerce" },
-            { name: 'easyopt_delay_js_include_inline', title: 'Include Inline Scripts', help: 'Moves matching scripts written in the page into delayed files.', placeholder: "gtag\nfbq" },
-        ], cols: 2, settings: settings, onChange: onChange })), (dj || df) && React.createElement(Card, { title: "Shared by Delay and Defer" }, React.createElement(Check, { name: "easyopt_delay_js_exclude_jquery", label: "Exclude jQuery", badge: React.createElement(CardBadge, { tone: "success", text: "Recommended" }), bold: true, settings: settings, onChange: onChange, desc: "Keeps jQuery (code most themes rely on) and WordPress core scripts running normally. Recommended for most sites." }), React.createElement(PopupField, { name: "easyopt_delay_js_exclude_urls", title: "Exclude URLs", help: "URLs (or parts) where Delay and Defer don't run.", placeholder: "/checkout/\n/cart/", value: settings.easyopt_delay_js_exclude_urls, onChange: onChange })), React.createElement(MasterCard, { name: "easyopt_minify_js", title: "Minify JavaScript", desc: "Shrinks your site's JS files (minify).", settings: settings, onChange: onChange })));
+    const delayLists = ['easyopt_delay_js_exclude', 'easyopt_delay_js_include_inline', 'easyopt_delay_js_exclude_urls'];
+    const delayCount = listCount(settings, delayLists);
+    return (React.createElement(CardPage, { id: "js" }, React.createElement(Card, { title: "What happens to your scripts", action: React.createElement("button", { type: "button", className: "eop-btn eop-btn--ghost eop-btn--sm", title: "Test a page at desktop and phone width and see any JavaScript errors.", onClick: () => switchTab('diagnostics', 'inspector') }, React.createElement(Icon, { id: "info", cls: "eop-icon eop-icon--sm" }), "URL Inspector") }, React.createElement(ScriptsFlow, { delay: dj, defer: df, external: ext }), React.createElement(Collapsible, { title: "Delay or Defer?" }, React.createElement("p", null, React.createElement("strong", null, "Delay:"), " scripts wait for the first tap, scroll or key. Best scores, most likely to break something."), React.createElement("p", null, React.createElement("strong", null, "Defer:"), " scripts download with the page and run once it is read. Smaller gain, rarely breaks anything."), React.createElement("p", null, React.createElement("strong", null, "Both:"), " scripts you keep out of Delay are still deferred."))), React.createElement(MasterCard, { name: "easyopt_minify_js", title: "Minify JavaScript", desc: "Removes spaces and comments from JS files.", settings: settings, onChange: onChange }), React.createElement(MasterCard, { name: "easyopt_delay_js", title: "Delay JavaScript", badge: React.createElement(CardBadge, { text: "Best scores" }), desc: "Scripts wait for the visitor’s first tap, scroll or key. Test sliders, pop-ups and checkout after turning it on.", settings: settings, onChange: onChange }, React.createElement("div", { className: "eop-field-label" }, "Which scripts wait?"), React.createElement(OptionCards, { value: ext ? 'external' : 'all', onPick: (v) => onChange('easyopt_delay_js_external_only', v === 'external' ? '1' : '0'), options: [
+            { value: 'external', label: 'External scripts only', line: 'Analytics, ads and chat wait. Your theme and plugins run as normal.', tag: 'Safest', tone: 'success' },
+            { value: 'all', label: 'All scripts', line: 'Everything waits, except what you keep out below.', tag: 'Best scores', tone: 'info' },
+        ] }), ext && React.createElement(InfoNote, null, "Your theme and plugins already run as normal. Use exclusions only for parts loaded from other sites, like a cookie banner."), React.createElement(DelayOneclick, { settings: settings, onChange: onChange }), React.createElement(Collapsible, { title: "More exclusions and advanced", badge: delayCount ? React.createElement(CardBadge, { tone: "muted", text: delayCount + " set" }) : null }, React.createElement("div", { className: "eop-chipgrid" }, React.createElement(ChipList, { name: "easyopt_delay_js_exclude", title: "Keep out of Delay", example: "my-slider.js", help: "A file name, URL or piece of code. * matches anything.", settings: settings, onChange: onChange }), React.createElement(ChipList, { name: "easyopt_delay_js_include_inline", title: "Move inline scripts to a file", example: "gtag", help: "Code written in the page that matches is saved as a small file the browser can cache. It is still delayed.", settings: settings, onChange: onChange }), React.createElement(ChipList, { name: "easyopt_delay_js_exclude_urls", title: "Skip these pages", example: "/checkout/", help: "A URL or part of one. Delay does not run there.", settings: settings, onChange: onChange }))), React.createElement(InfoNote, null, "Cart, checkout and account pages always skip Delay.")), React.createElement(MasterCard, { name: "easyopt_defer_js", title: "Defer JavaScript", badge: React.createElement(CardBadge, { tone: "success", text: "Try first" }), desc: "Scripts download with the page and run once it is read. Try this first.", settings: settings, onChange: onChange }, React.createElement(Check, { name: "easyopt_defer_js_exclude_jquery", label: "Keep jQuery running normally", badge: React.createElement(CardBadge, { tone: "success", text: "Recommended" }), bold: true, on: Number(settings.easyopt_defer_js_exclude_jquery ?? 1) === 1, settings: settings, onChange: onChange, desc: "Most themes need jQuery and WordPress core scripts right away." }), React.createElement("div", { className: "eop-field-label" }, "Exclusions"), React.createElement("div", { className: "eop-chipgrid eop-chipgrid--2" }, React.createElement(ChipList, { name: "easyopt_defer_js_exclude", title: "Keep out of Defer", example: "maps.googleapis.com", help: "File name or URL. * matches anything.", settings: settings, onChange: onChange }), React.createElement(ChipList, { name: "easyopt_defer_js_exclude_urls", title: "Skip these pages", example: "/checkout/", help: "A URL or part of one.", settings: settings, onChange: onChange })), React.createElement(InfoNote, null, "Cart, checkout, account and other uncached pages always skip Defer."))));
 }
 // ═══════════════════════════════════════════════════
 //  CSS & JAVASCRIPT — CSS tab
 // ═══════════════════════════════════════════════════
+// (2.9.0) What "Re-render" costs, counted like the Pro chip above the button.
+function rerenderCost(cc, n) {
+    const limit = Number(cc.pagesLimit || 0);
+    const left = cc.spent ? 0 : Math.max(0, limit - Number(cc.pagesUsed || 0));
+    const ready = Number(cc.ready || 0);
+    let s = 'Each page is rendered again in a real browser on its next visit, and uses Delay until its render is back.';
+    if (limit > 0) {
+        s += ' Every render counts toward this month’s ' + n(limit) + ' pages: ' + n(left) + ' are left, and ' + n(ready) + (ready === 1 ? ' page has' : ' pages have') + ' a render now.';
+        if (ready > left) {
+            s += ' Pages past ' + n(left) + ' use Delay until the 1st.';
+        }
+    }
+    return s;
+}
 function CssSubPanel({ settings, onChange }) {
     const [cssMsg, setCssMsg] = useState('');
-    const clearCSS = () => { setCssMsg('Clearing…'); api.post('/css/clear').then((r) => { setCssMsg(r?.message || 'Done!'); setTimeout(() => setCssMsg(''), 3000); }); };
-    const behavior = settings.easyopt_unused_css_behavior || 'delayed';
-    const isRemove = behavior === 'remove';
-    const postTypesOn = !isRemove && Number(settings.easyopt_unused_css_post_types_only) === 1;
-    // "Process Post Types Only" only makes sense for the Delay/Async behaviours
-    // (they keep the originals as a fallback). With Remove there is no fallback,
-    // so sharing one Used CSS across a whole post type is unsafe — force it off.
-    const onBehaviorChange = (name, value) => {
-        onChange(name, value);
-        if (value === 'remove')
-            onChange('easyopt_unused_css_post_types_only', '0');
+    const clearCSS = () => { setCssMsg('Clearing…'); api.post('/css/clear').then((r) => { setCssMsg(r?.message || 'Done!'); setTimeout(() => setCssMsg(''), 4000); }); };
+    // (2.9.0) Clear rebuilds from the stored renders (free). Re-render also
+    // drops them, so each page is rendered again: for a new header, menu or
+    // plugin that changed every page. It costs renders, so it asks first.
+    const [askRerender, setAskRerender] = useState(false);
+    const rerenderCSS = () => { setAskRerender(false); setCssMsg('Clearing…'); api.post('/css/clear', { rerender: 1 }).then((r) => { setCssMsg(r?.message || 'Done!'); setTimeout(() => setCssMsg(''), 6000); }); };
+    // (2.9.0) Remove and Critical CSS need a real browser render, which only
+    // Cloud has; without Cloud the original stylesheets are always delayed.
+    const cc = CFG().cloudCss || {};
+    const cloudOn = !!cc.entitled && Number(settings.easyopt_cloud_unused_css) === 1;
+    const mode = settings.easyopt_cloud_css_mode === 'critical' ? 'critical' : 'remove';
+    const postTypesOn = Number(settings.easyopt_unused_css_post_types_only ?? 1) === 1;
+    // (2.9.0) One picker for how the rest of the CSS loads:
+    // Delay and Async run on this server (free), Remove and Critical CSS
+    // need the Cloud render (Pro; without it the Pro popup opens).
+    const choice = cloudOn ? mode : (settings.easyopt_unused_css_behavior === 'async' ? 'async' : 'delayed');
+    const pickCss = (v) => {
+        if (v === 'remove' || v === 'critical') {
+            if (!cc.entitled) {
+                openPro('css');
+                return;
+            }
+            onChange('easyopt_cloud_unused_css', '1');
+            onChange('easyopt_cloud_css_mode', v);
+            return;
+        }
+        onChange('easyopt_cloud_unused_css', '0');
+        onChange('easyopt_unused_css_behavior', v);
     };
-    return (React.createElement(CardPage, { id: "css" }, React.createElement(MasterCard, { name: "easyopt_unused_css", title: "Remove Unused CSS", desc: "Loads only the CSS each type of page uses, instead of every style. Logged-in users always get the full CSS.", settings: settings, onChange: onChange, always: React.createElement(Collapsible, { title: "How does Remove Unused CSS work?" }, React.createElement("p", null, "Themes and plugins load CSS for every feature they have, even ones a page doesn't use. A page may load 300–500 KB of CSS but use only 30–50 KB. Remove Unused CSS checks each type of page (homepage, posts, archives…), finds the styles it really uses, and builds a small “used CSS” file with only those."), React.createElement("p", null, React.createElement("strong", null, "Inline"), " embeds the used CSS directly in the page — fastest for many sites. ", React.createElement("strong", null, "File"), " saves it as a separate .css file browsers can cache — better for very large CSS (over ~500 KB), but the layout may shift while loading."), React.createElement("p", null, React.createElement("strong", null, "Stylesheet Behavior"), " decides what happens to your original CSS files:"), React.createElement("ul", { style: { margin: '8px 0', paddingLeft: '20px', fontSize: '13px' } }, React.createElement("li", null, React.createElement("strong", null, "Delay"), " — loads originals on the visitor's first interaction"), React.createElement("li", null, React.createElement("strong", null, "Async"), " — loads them in the background, without slowing the page"), React.createElement("li", null, React.createElement("strong", null, "Remove"), " — never loads them (⚠ can break menus or sliders styled by JS)")))
-    }, React.createElement(SelectField, { name: "easyopt_unused_css_method", label: "CSS Delivery Method", settings: settings, onChange: onChange, options: [{ value: 'inline', label: 'Inline — fastest (embeds the CSS in the page)' }, { value: 'file', label: 'File (separate .css file)' }] }), React.createElement(SelectField, { name: "easyopt_unused_css_behavior", label: "Stylesheet Behavior", settings: settings, onChange: onBehaviorChange, options: [{ value: 'delayed', label: 'Delay (load on interaction)' }, { value: 'async', label: 'Async (load in the background, page doesn\'t wait)' }, { value: 'remove', label: 'Remove (never load them — ⚠ advanced)' }] }), isRemove && (React.createElement("div", { className: "eop-dep-warning", style: { borderColor: 'var(--eop-danger)' } }, React.createElement(Icon, { id: "warn", cls: "eop-icon eop-icon--sm" }), React.createElement("span", { style: { color: 'var(--eop-danger)' } }, "Warning: with “Remove”, your original CSS files never load; only the used CSS does. Menus, sliders or popups styled by JavaScript may lose their look. Test several pages."))), React.createElement(Check, { name: "easyopt_unused_css_post_types_only", label: "Process Post Types Only", bold: true, on: postTypesOn, disabled: isRemove, settings: settings, onChange: onChange, desc: "Each Page gets its own used CSS. Posts, products and other post types share one per type (all posts share one, all categories another). Best for sites with many posts, products or categories.", caution: isRemove ? "Not available with “Remove”: each page then needs its own used CSS." : null }), React.createElement(PopupGrid, { entries: [
-            { name: 'easyopt_unused_css_exclude_selectors', title: 'Exclude Selectors', help: 'CSS selectors to always keep, even if they look unused. Each line keeps every selector that starts with it: .card also keeps .card-title. Upper and lower case must match.', placeholder: ".my-class\n#my-id" },
-            { name: 'easyopt_unused_css_exclude_stylesheets', title: 'Exclude Stylesheets', help: 'CSS file handles or URL parts to leave out. Also used by Minify CSS.', placeholder: "dashicons.min.css" },
-            { name: 'easyopt_unused_css_exclude_urls', title: 'Exclude URLs', help: 'URLs (or parts) where Remove Unused CSS doesn\'t run.', placeholder: "/checkout/" },
-            { name: 'easyopt_unused_css_include_inline', title: 'Include Inline Styles', help: 'Convert matching inline style tags to external files.', placeholder: "wp-custom-css" },
-            { name: 'easyopt_unused_css_passthrough_stylesheets', title: 'Keep Whole Stylesheets', help: 'Page-builder CSS that\'s already made per page. Loaded in full, not trimmed — safer for builders that change classes with JavaScript. Divi\'s /et-cache/ is included by default.', placeholder: "/uploads/elementor/css/post-" },
-        ], cols: 2, settings: settings, onChange: onChange }), React.createElement(CardActions, null, React.createElement("button", { type: "button", className: "button button-secondary", onClick: clearCSS }, "Clear Used CSS Cache"), cssMsg && React.createElement("span", { style: { color: 'var(--eop-success)', fontSize: '13px' } }, cssMsg))), React.createElement(MasterCard, { name: "easyopt_minify_css", title: "Minify CSS", desc: "Shrinks your site's CSS files (minify).", settings: settings, onChange: onChange })));
+    const locked = !cc.entitled;
+    const cssModes = [
+        { value: 'delayed', label: 'Delay', line: 'Your full CSS files load on the first tap or scroll.', tag: 'Free' },
+        { value: 'async', label: 'Async', line: 'Your full CSS files load right after the page shows.', tag: 'Free' },
+        { value: 'remove', label: 'Remove', line: 'Only the CSS each page uses. Your full files are dropped.', tag: 'Pro', tone: 'info', locked },
+        { value: 'critical', label: 'Critical CSS', line: 'CSS for the first screen loads first, your full files right after.', tag: 'Pro', tone: 'info', locked },
+    ];
+    const n = (v) => Number(v || 0).toLocaleString();
+    const cloudChip = cloudOn && React.createElement("div", { className: "eop-cloudchip" }, React.createElement("span", { className: "eop-cloudchip__dot" + (cc.spent ? ' is-spent' : '') }), React.createElement("b", null, "Easy Optimizer Pro"), cc.pagesLimit > 0 && React.createElement("span", { className: "eop-cloudchip__part" }, cc.spent
+        ? "This month's " + n(cc.pagesLimit) + " pages are used"
+        : n(cc.pagesUsed) + " of " + n(cc.pagesLimit) + " pages this month"), cc.rendering > 0 && React.createElement("span", { className: "eop-cloudchip__part eop-cloudchip__live" }, n(cc.rendering) + " rendering"), React.createElement("span", { className: "eop-tip", tabIndex: 0, "data-tip": cc.spent ? "New pages use Delay until next month." : "A new page uses Delay for a minute or two, until its render is back.", "aria-label": cc.spent ? "New pages use Delay until next month." : "A new page uses Delay for a minute or two, until its render is back." }, React.createElement(Icon, { id: "info", cls: "eop-icon eop-icon--xs" })));
+    const advLists = ['easyopt_unused_css_exclude_selectors', 'easyopt_unused_css_exclude_stylesheets', 'easyopt_unused_css_exclude_urls', 'easyopt_unused_css_passthrough_stylesheets', 'easyopt_unused_css_include_inline'];
+    const advCount = listCount(settings, advLists);
+    const method = settings.easyopt_unused_css_method === 'file' ? 'file' : 'inline';
+    return (React.createElement(CardPage, { id: "css" }, React.createElement(MasterCard, { name: "easyopt_unused_css", title: "Optimize CSS Delivery", desc: "Each page gets only the CSS it needs, right in the page, so it shows sooner. Logged-in users get your normal CSS.", settings: settings, onChange: onChange, always: React.createElement(Collapsible, { title: "How it works" }, React.createElement("p", null, "Themes and plugins load CSS for everything they can do. A page often uses a tenth of it."), React.createElement("p", null, "Easy Optimizer finds the CSS each page uses and puts it in the page, so the page shows without waiting for CSS files."), React.createElement("p", null, React.createElement("strong", null, "Delay"), " and ", React.createElement("strong", null, "Async"), " find the used CSS on your server by reading the page’s HTML. Your full CSS files still load afterwards, for styles that scripts add later."), React.createElement("p", null, React.createElement("strong", null, "Remove"), " opens each page in a real browser with Easy Optimizer Pro, scrolls it and clicks menus, sliders and pop-ups. The CSS the page used is kept and the unused CSS is removed, together with your full CSS files."), React.createElement("p", null, React.createElement("strong", null, "Critical CSS"), " uses the same real-browser check, but keeps only the CSS for the first screen in the page. Your full CSS files load right after."))
+    }, React.createElement("div", { className: "eop-field-label" }, "How should the rest of your CSS load?"), React.createElement(OptionCards, { value: choice, options: cssModes, onPick: pickCss }), cloudOn && cloudChip, !cc.entitled && React.createElement("button", { type: "button", className: "eop-prohint", onClick: () => openPro('css') }, React.createElement(Icon, { id: "lock", cls: "eop-icon eop-icon--xs" }), React.createElement("span", null, React.createElement("strong", null, "Remove"), " and ", React.createElement("strong", null, "Critical CSS"), " use Smart CSS: every page is tested in a real browser, for maximum accuracy."), React.createElement("span", { className: "eop-prohint__more" }, "See Pro ", React.createElement(Icon, { id: "chev-right", cls: "eop-icon eop-icon--xs" }))), choice === 'remove' && React.createElement(InfoNote, null, "Categories, tags and other archives use Delay, and so do posts on sites with more than 500 of them."), 
+    // (2.9.0) Critical CSS is always in the page: no delivery choice there.
+    choice !== 'critical' && React.createElement(Fragment, null, React.createElement("div", { className: "eop-field-label" }, "Put the used CSS"), React.createElement("div", { className: "eop-seg", role: "radiogroup" }, React.createElement("button", { type: "button", role: "radio", "aria-checked": method === 'inline' ? 'true' : 'false', className: "eop-seg__btn" + (method === 'inline' ? ' is-on' : ''), onClick: () => onChange('easyopt_unused_css_method', 'inline') }, "In the page", React.createElement("span", { className: "eop-seg__tag" }, "Fastest")), React.createElement("button", { type: "button", role: "radio", "aria-checked": method === 'file' ? 'true' : 'false', className: "eop-seg__btn" + (method === 'file' ? ' is-on' : ''), onClick: () => onChange('easyopt_unused_css_method', 'file') }, "In a .css file")), React.createElement("p", { className: "eop-help" }, "Use a file only if your used CSS is very large (over 500 KB).")), 
+    // (2.9.0) Remove renders each URL, so sharing per type does not
+    // apply (hidden); Critical CSS always shares (a plain line).
+    !cloudOn && React.createElement(Check, { name: "easyopt_unused_css_post_types_only", label: "One CSS per post type", bold: true, on: postTypesOn, settings: settings, onChange: onChange, desc: "Pages each get their own. All posts share one, all products another, all categories another. Good for sites with many posts." }), choice === 'critical' && React.createElement(InfoNote, null, "Pages each get their own. Posts, products and categories share one per type."), React.createElement(Collapsible, { title: "Exclusions and advanced", badge: advCount ? React.createElement(CardBadge, { tone: "muted", text: advCount + " set" }) : null }, React.createElement("div", { className: "eop-chipgrid eop-chipgrid--2" }, React.createElement(ChipList, { name: "easyopt_unused_css_exclude_selectors", title: "Always keep these selectors", example: ".my-class", help: ".card keeps every rule that uses it, like .card:hover or .menu .card. For .card-title, add it too. Upper and lower case must match.", settings: settings, onChange: onChange }), React.createElement(ChipList, { name: "easyopt_unused_css_exclude_stylesheets", title: "Skip these stylesheets", example: "dashicons.min.css", help: "File name or handle. Minify CSS skips them too.", settings: settings, onChange: onChange }), React.createElement(ChipList, { name: "easyopt_unused_css_exclude_urls", title: "Skip these pages", example: "/checkout/", help: "A URL or part of one.", settings: settings, onChange: onChange }), React.createElement(ChipList, { name: "easyopt_unused_css_passthrough_stylesheets", title: "Load these stylesheets whole", example: "/uploads/elementor/css/post-", help: "Builder CSS already made per page. Divi’s /et-cache/ is always included.", settings: settings, onChange: onChange }), React.createElement(ChipList, { name: "easyopt_unused_css_include_inline", title: "Include these inline styles", example: "wp-custom-css", help: "<style> blocks in the page to trim like a CSS file.", settings: settings, onChange: onChange }))), React.createElement(CardActions, null, React.createElement("button", { type: "button", className: "button button-secondary", onClick: clearCSS }, choice === 'critical' ? "Clear Critical CSS" : "Clear Used CSS"), cloudOn && React.createElement("button", { type: "button", className: "button button-secondary", onClick: () => setAskRerender(true) }, choice === 'critical' ? "Re-render Critical CSS" : "Re-render Used CSS"), React.createElement("span", { className: "eop-help eop-help--inline" }, "Clears cached pages too."), cssMsg && React.createElement("span", { style: { color: 'var(--eop-success)', fontSize: '13px' } }, cssMsg)), React.createElement(ConfirmModal, { open: askRerender, title: "Render every page again?", message: rerenderCost(cc, n), confirmLabel: "Re-render", onConfirm: rerenderCSS, onCancel: () => setAskRerender(false) })), React.createElement(MasterCard, { name: "easyopt_minify_css", title: "Minify CSS", desc: "Removes spaces and comments from CSS files.", settings: settings, onChange: onChange })));
+}
+// (2.9.0) A list edited in place: type and press Enter (or a comma) to add,
+// × or Backspace to remove. Stored one per line, like the pop-up lists.
+function ChipList({ name, title, help, example, settings, onChange }) {
+    const [draft, setDraft] = useState('');
+    const items = String(settings[name] || '').split(/\r?\n/).map((v) => v.trim()).filter(Boolean);
+    const save = (list) => onChange(name, list.join('\n'));
+    const add = () => {
+        const more = draft.split(',').map((v) => v.trim()).filter((v) => v && !items.includes(v));
+        if (more.length) {
+            save(items.concat(more));
+        }
+        setDraft('');
+    };
+    const inputRef = React.useRef(null);
+    return React.createElement("div", { className: "eop-chipfield" }, React.createElement("div", { className: "eop-chipfield__hd" }, React.createElement("label", { htmlFor: name + '-chip' }, title), items.length > 0 && React.createElement("span", { className: "eop-chipfield__n" }, items.length)), React.createElement("div", { className: "eop-chips", onClick: () => inputRef.current && inputRef.current.focus() }, items.map((v, i) => React.createElement("span", { key: v + i, className: "eop-chip" }, React.createElement("span", null, v), React.createElement("button", { type: "button", "aria-label": "Remove " + v, onClick: (e) => { e.stopPropagation(); save(items.filter((x, j) => j !== i)); } }, React.createElement(Icon, { id: "x", cls: "eop-icon eop-icon--xs" })))), React.createElement("input", { ref: inputRef, id: name + '-chip', type: "text", value: draft, placeholder: "Type and press Enter, e.g. " + example,
+        onChange: (e) => setDraft(e.target.value),
+        onBlur: add,
+        // preventDefault: this sits inside the settings <form>, so Enter would submit it.
+        onKeyDown: (e) => {
+            if ((e.key === 'Enter' || e.key === ',') && draft.trim()) {
+                e.preventDefault();
+                add();
+            }
+            else if (e.key === 'Enter') {
+                e.preventDefault();
+            }
+            else if (e.key === 'Backspace' && !draft && items.length) {
+                save(items.slice(0, -1));
+            }
+        } })), help && React.createElement("p", { className: "eop-chipfield__help" }, help));
+}
+function NumberStepper({ name, title, help, settings, onChange, fallback }) {
+    const val = Math.max(0, parseInt(settings[name] ?? fallback, 10) || 0);
+    return React.createElement("div", { className: "eop-chipfield" }, React.createElement("div", { className: "eop-chipfield__hd" }, React.createElement("label", { htmlFor: name }, title)), React.createElement("div", { className: "eop-stepper" }, React.createElement("button", { type: "button", "aria-label": "Fewer", onClick: () => onChange(name, String(Math.max(0, val - 1))) }, React.createElement(Icon, { id: "minus", cls: "eop-icon eop-icon--xs" })), React.createElement("input", { type: "number", id: name, name: name, min: "0", step: "1", value: settings[name] ?? fallback, onChange: (e) => onChange(name, e.target.value) }), React.createElement("button", { type: "button", "aria-label": "More", onClick: () => onChange(name, String(val + 1)) }, React.createElement(Icon, { id: "plus", cls: "eop-icon eop-icon--xs" }))), help && React.createElement("p", { className: "eop-chipfield__help" }, help));
 }
 // ═══════════════════════════════════════════════════
 //  MEDIA — LAZY LOAD tab
 // ═══════════════════════════════════════════════════
+// (2.9.0) Each card holds its own exclusions: images (with backgrounds) in
+// Images, one list for iframes and videos in theirs.
 function LazySubPanel({ settings, onChange }) {
     const li = Number(settings.easyopt_lazy_images) === 1;
     const lf = Number(settings.easyopt_lazy_iframes) === 1;
     const lv = Number(settings.easyopt_lazy_videos) === 1;
     const lb = Number(settings.easyopt_lazy_css_bg) === 1;
-    const anyLazy = li || lf || lv || lb;
     const ln = Number(settings.easyopt_lazy_native ?? 1) === 1;
-    return (React.createElement(CardPage, { id: "lazy" }, React.createElement(Card, { title: "Images" }, React.createElement(Check, { name: "easyopt_lazy_images", label: "Lazy Load Images", bold: true, settings: settings, onChange: onChange, desc: "Loads images and backgrounds when visitors scroll near them." }), li && React.createElement("div", { className: "eop-set__child" }, React.createElement(Check, { name: "easyopt_lazy_native", label: "Browser-native lazy load", badge: React.createElement(CardBadge, { tone: "success", text: "Recommended" }), bold: true, on: ln, settings: settings, onChange: onChange, desc: "Uses the browser's built-in lazy loading — faster, with no extra JavaScript." })), React.createElement(Check, { name: "easyopt_lazy_css_bg", label: "Lazy Load CSS Background Images", bold: true, settings: settings, onChange: onChange, desc: "Also lazy loads background images set in CSS, including inlined used CSS. A background at the top of the page (like a banner) may appear a moment later — add it to Exclude from Lazy Load." }), React.createElement(Collapsible, { title: "How does lazy loading improve performance?" }, React.createElement("p", null, "Without lazy loading, browsers download every image, iframe and video as the page opens — even ones far down that visitors may never see. Lazy loading waits until each one is about to scroll into view. Pages open faster and use less data, which helps Core Web Vitals like LCP."), React.createElement("p", null, "Set “Exclude First Images” to 1–3: images visitors see right away (your logo, top banner) should not be lazy loaded, so they show without delay."))), React.createElement(Card, { title: "Iframes and videos" }, React.createElement(Check, { name: "easyopt_lazy_iframes", label: "Lazy Load Iframes", bold: true, settings: settings, onChange: onChange, desc: "Lazy loads YouTube, maps and other iframes." }), lf && React.createElement("div", { className: "eop-set__child" }, React.createElement(Check, { name: "easyopt_lazy_youtube", label: "Replace YouTube videos with a preview image", bold: true, settings: settings, onChange: onChange, desc: "Shows the video's thumbnail and loads the player only when a visitor clicks play. Videos controlled by a script, playlists and autoplaying videos are left as they are." })), React.createElement(Check, { name: "easyopt_lazy_videos", label: "Lazy Load Videos", bold: true, settings: settings, onChange: onChange })), anyLazy && React.createElement(Card, { title: "Exclusions" }, React.createElement("div", { className: "easyopt-row" }, React.createElement("label", { htmlFor: "easyopt_lazyload_exclude_first" }, "Exclude First Images"), React.createElement("input", { type: "number", id: "easyopt_lazyload_exclude_first", name: "easyopt_lazyload_exclude_first", value: settings.easyopt_lazyload_exclude_first ?? 1, onChange: (e) => onChange('easyopt_lazyload_exclude_first', e.target.value), min: "0", step: "1" }), React.createElement("p", { className: "description" }, "Images visible without scrolling (above the fold) shouldn't lazy load. Enter how many there are.")), React.createElement(PopupField, { name: "easyopt_lazyload_exclude", title: "Exclude from Lazy Load", help: "Class names (hero or .hero), ids (#logo) or parts of the image address to skip. * matches anything. Background images are matched by their address.", placeholder: "logo\nhero-image", value: settings.easyopt_lazyload_exclude, onChange: onChange })), React.createElement(MasterCard, { name: "easyopt_add_missing_dims", title: "Add Missing Image Dimensions", desc: "Adds missing width and height to images, so the page doesn't jump while loading (fixes CLS).", settings: settings, onChange: onChange }, React.createElement(PopupField, { name: "easyopt_dims_exclude", title: "Exclude from Missing Dimensions", help: "Class names (hero or .hero), ids (#logo) or parts of the image address to skip. * matches anything.", placeholder: "logo\nsvg-icon", value: settings.easyopt_dims_exclude, onChange: onChange }))));
+    return (React.createElement(CardPage, { id: "lazy" }, React.createElement(Card, { title: "Images" }, React.createElement(Check, { name: "easyopt_lazy_images", label: "Lazy Load Images", bold: true, settings: settings, onChange: onChange, desc: "Loads images and backgrounds when visitors scroll near them." }), li && React.createElement("div", { className: "eop-set__child" }, React.createElement(Check, { name: "easyopt_lazy_native", label: "Browser-native lazy load", badge: React.createElement(CardBadge, { tone: "success", text: "Recommended" }), bold: true, on: ln, settings: settings, onChange: onChange, desc: "Uses the browser's built-in lazy loading — faster, with no extra JavaScript." })), React.createElement(Check, { name: "easyopt_lazy_css_bg", label: "Lazy Load CSS Background Images", bold: true, settings: settings, onChange: onChange, desc: "Also lazy loads background images set in CSS, including inlined used CSS. A background at the top of the page (like a banner) may appear a moment later — add it to Exclude images." }), (li || lb) && React.createElement(Fragment, null, React.createElement("div", { className: "eop-sec" }, "Exclusions"), React.createElement("div", { className: "eop-chipgrid" + (li ? " eop-chipgrid--num" : "") }, li && React.createElement(NumberStepper, { name: "easyopt_lazyload_exclude_first", title: "Keep the first images loading normally", help: "Your logo and the top banner should not wait.", fallback: 1, settings: settings, onChange: onChange }), React.createElement(ChipList, { name: "easyopt_lazyload_exclude", title: "Exclude images", example: "hero, #logo, banner.jpg", help: "Class names (hero or .hero), ids (#logo) or parts of the image address. Works for <img> and background images. * matches anything.", settings: settings, onChange: onChange }))), React.createElement(Collapsible, { title: "How does lazy loading improve performance?" }, React.createElement("p", null, "Without lazy loading, browsers download every image, iframe and video as the page opens — even ones far down that visitors may never see. Lazy loading waits until each one is about to scroll into view. Pages open faster and use less data, which helps Core Web Vitals like LCP."), React.createElement("p", null, "Set “Keep the first images loading normally” to 1–3: images visitors see right away (your logo, top banner) should not be lazy loaded, so they show without delay."))), React.createElement(Card, { title: "Iframes and videos" }, React.createElement(Check, { name: "easyopt_lazy_iframes", label: "Lazy Load Iframes", bold: true, settings: settings, onChange: onChange, desc: "Lazy loads YouTube, maps and other iframes." }), lf && React.createElement("div", { className: "eop-set__child" }, React.createElement(Check, { name: "easyopt_lazy_youtube", label: "Replace YouTube videos with a preview image", bold: true, settings: settings, onChange: onChange, desc: "Shows the video's thumbnail and loads the player only when a visitor clicks play. Videos controlled by a script, playlists and autoplaying videos are left as they are." })), React.createElement(Check, { name: "easyopt_lazy_videos", label: "Lazy Load Videos", bold: true, settings: settings, onChange: onChange }), (lf || lv) && React.createElement(Fragment, null, React.createElement("div", { className: "eop-sec" }, "Exclusions"), React.createElement(ChipList, { name: "easyopt_lazyload_exclude_frames", title: "Exclude iframes and videos", example: "youtube.com", help: "Class names, ids or parts of the address (youtube.com, maps.google). * matches anything.", settings: settings, onChange: onChange }))), React.createElement(MasterCard, { name: "easyopt_add_missing_dims", title: "Add Missing Image Dimensions", desc: "Adds missing width and height to images, so the page doesn't jump while loading (fixes CLS).", settings: settings, onChange: onChange }, React.createElement(ChipList, { name: "easyopt_dims_exclude", title: "Exclude from Missing Dimensions", example: "svg-icon", help: "Class names (hero or .hero), ids (#logo) or parts of the image address to skip. * matches anything.", settings: settings, onChange: onChange }))));
 }
 // ═══════════════════════════════════════════════════
 //  Small REST-backed "clear data" button (transient feedback)
@@ -1065,7 +1300,7 @@ function FontsPanel({ settings, onChange, switchTab }) {
     const lf = Number(settings.easyopt_lazyload_fonts) === 1;
     const unusedCssOn = Number(settings.easyopt_unused_css) === 1;
     return (React.createElement(CardPage, { id: "fonts" }, React.createElement(MasterCard, { name: "easyopt_font_display_swap", title: "Force Font Display Swap", desc: "Shows text right away in a backup font while your web fonts load (adds font-display: swap).", settings: settings, onChange: onChange, always: React.createElement(Collapsible, { title: "What is font-display: swap?" }, React.createElement("p", null, "While a web font is loading, browsers either hide the text or show a backup system font. The ", React.createElement("code", null, "font-display: swap"), " rule tells the browser to show text right away in a backup font, then switch to your font when it's ready. Google PageSpeed recommends it."))
-    }), React.createElement(Card, { title: "Smart fonts" }, React.createElement(Check, { name: "easyopt_preload_fonts", label: "Smart Preload Fonts", bold: true, settings: settings, onChange: onChange, disabled: !unusedCssOn, desc: "Finds the fonts used at the top of each page and loads them first (learned from one visit)." }), React.createElement(Check, { name: "easyopt_lazyload_fonts", label: "Smart Lazy Load Fonts", bold: true, settings: settings, onChange: onChange, disabled: !unusedCssOn, desc: "Loads fonts lower on the page later; only top-of-page fonts stay in used CSS." }), !unusedCssOn && (React.createElement(DepWarning, { message: "Smart Preload Fonts and Smart Lazy Load Fonts work through Remove Unused CSS, so turn that on first to use them.", linkLabel: "Go to CSS settings →", onLink: () => switchTab('cssjs', 'css') })), unusedCssOn && (React.createElement("p", { className: "description", style: { marginTop: '6px' } }, React.createElement("strong", null, "Note:"), " these two work through Remove Unused CSS. On pages it skips (excluded URLs, post types it doesn't cover) or hasn't processed yet, fonts load as normal.")), lf && unusedCssOn && React.createElement(PopupGrid, { entries: [
+    }), React.createElement(Card, { title: "Smart fonts" }, React.createElement(Check, { name: "easyopt_preload_fonts", label: "Smart Preload Fonts", bold: true, settings: settings, onChange: onChange, disabled: !unusedCssOn, desc: "Finds the fonts used at the top of each page and loads them first (learned from one visit)." }), React.createElement(Check, { name: "easyopt_lazyload_fonts", label: "Smart Lazy Load Fonts", bold: true, settings: settings, onChange: onChange, disabled: !unusedCssOn, desc: "Loads fonts lower on the page later; only top-of-page fonts stay in used CSS." }), !unusedCssOn && (React.createElement(DepWarning, { message: "Smart Preload Fonts and Smart Lazy Load Fonts work through Optimize CSS Delivery, so turn that on first to use them.", linkLabel: "Go to CSS settings →", onLink: () => switchTab('cssjs', 'css') })), unusedCssOn && (React.createElement("p", { className: "description", style: { marginTop: '6px' } }, React.createElement("strong", null, "Note:"), " these two work through Optimize CSS Delivery. On pages it skips (excluded URLs, post types it doesn't cover) or hasn't processed yet, fonts load as normal.")), lf && unusedCssOn && React.createElement(PopupGrid, { entries: [
             { name: 'easyopt_fonts_exclude', title: 'Exclude Fonts', help: 'Font names or URLs to always keep in used CSS (one per line).', placeholder: "font-awesome\nicons" },
             { name: 'easyopt_fonts_exclude_urls', title: 'Exclude URLs', help: 'URLs (or parts) where font optimization doesn\'t run.', placeholder: "/my-custom-page/\n/landing/" },
         ], cols: 2, settings: settings, onChange: onChange }), React.createElement(EopClearButton, {
@@ -1082,9 +1317,8 @@ function FontsPanel({ settings, onChange, switchTab }) {
 // ═══════════════════════════════════════════════════
 //  ADAPTIVE IMAGES PANEL (FluxPress v3 — shared endpoint)
 // ═══════════════════════════════════════════════════
-//  Renders the analyze → email → live funnel. Falls back to the original
-//  ImageCdnPanel (below, unchanged) whenever a legacy v2.5 connection
-//  exists, so an already-connected site sees exactly the panel it has today.
+//  Renders the analyze → connect → live funnel. (2.8.2) The v2.5 per-zone
+//  ImageCdnPanel it used to fall back to is gone with that service.
 function fmtBytes(b) {
     b = Number(b) || 0;
     if (b >= 1e9)
@@ -1248,8 +1482,51 @@ function LocalImageEngine({ settings, onChange }) {
 // /cloud/connect with the key Freemius emails the buyer. onComplete fires
 // when the trial/purchase completes; if Checkout.js is blocked we fall back
 // to the hosted trial page rather than dead-ending.
+// (2.9.0) After the Freemius overlay finishes a trial: tell the server who
+// bought it, and the service connects this site with that licence, so the
+// customer never copies the key out of an email. The service can be a few
+// seconds behind Freemius, so a slow answer is asked again a few times;
+// anything else leaves the paste box, which still works. onPending gets each
+// answer that did not connect.
+function claimTrial(r, onPending) {
+    const lic = (r && ((r.purchase && r.purchase.license_id) || (r.trial && r.trial.license_id) || (r.license && r.license.id))) || '';
+    const body = {
+        email: (r && r.user && r.user.email) || '',
+        user_id: (r && r.user && r.user.id) || '',
+        license_id: lic,
+    };
+    let tries = 0;
+    const handle = (res) => {
+        if (res && res.connected) {
+            window.location.reload();
+            return;
+        }
+        // (2.9.0) The key is in; one speed test of the site as it is runs
+        // first, so the trial can show a real before and after. Whatever it
+        // answers (or if the host cuts the request), connect next.
+        if (res && res.baseline) {
+            if (onPending) {
+                onPending(Object.assign({}, res, { measuring: true }));
+            }
+            const next = () => { api.post('/cloud/claim', {}).then(handle); };
+            api.post('/cloud/baseline', {}).then(next, next);
+            return;
+        }
+        if (res && res.retry && tries < 4) {
+            tries++;
+            setTimeout(() => { api.post('/cloud/claim', {}).then(handle); }, 5000);
+        }
+        if (onPending) {
+            onPending(res || null);
+        }
+    };
+    api.post('/cloud/trial-started', body).then(handle);
+}
 function openFreemiusCheckout(opts) {
     opts = opts || {};
+    // (2.9.0) The trial button used to send nothing, so the funnel report
+    // could not tell "never clicked" from "clicked and left".
+    api.post('/cloud/event', { event: 'trial_clicked' });
     const cfg = (CFG() && CFG().checkout) || {};
     const FS = window.FS;
     // Two Checkout.js builds exist and expose FS.Checkout differently: the
@@ -1268,7 +1545,7 @@ function openFreemiusCheckout(opts) {
     if (!handler || !cfg.productId) {
         // Script blocked, offline, or an unexpected global — fall back to the
         // hosted trial page rather than dead-ending.
-        window.open((CFG() && CFG().trialUrl) || 'https://fluxpress.io/pricing', '_blank', 'noopener');
+        window.open((CFG() && CFG().trialUrl) || 'https://fluxpress.io/easy-optimizer-pro/', '_blank', 'noopener');
         return;
     }
     handler.open({
@@ -1284,23 +1561,149 @@ function ServiceBar({ switchTab, d }) {
     if (!d) {
         return null;
     }
-    const connected = !!(d && d.connected);
-    if (connected) {
-        const u = (d && d.usage) || {};
-        const inactive = Number(u.active || 0) === 0;
-        return React.createElement("div", { className: "eop-cloudbar eop-cloudbar--on" }, React.createElement("span", { className: "eop-cloudbar__dot" }), React.createElement("span", { className: "eop-cloudbar__title" }, "Cloud Optimization"), React.createElement("span", { className: "eop-cloudbar__note" }, 
-        // (2.7.4) It IS connected here; "Connect to activate" told a
-        // connected site to do what it had already done.
-        inactive
-            ? (u.reason === 'trial_expired' ? "Trial ended \u00b7 upgrade to switch it back on" : "Paused \u00b7 serving from your own server")
-            : (onCloudTrial(d) ? "Trial \u00b7 serving from the edge" : "Active \u00b7 serving from the edge")), React.createElement("span", { style: { flex: 1 } }), React.createElement("button", { type: "button", className: "eop-cloudbar__btn eop-cloudbar__btn--ghost", onClick: () => switchTab('flux') }, "Manage"));
+    // (2.9.0) One bar that follows the account state. Sites that never
+    // connected get no bar: the Pro tab and the ask under the speed test are
+    // the only places Pro is offered.
+    const go = () => switchTab('flux');
+    const btn = (label, solid = false) => React.createElement("button", { type: "button", className: "eop-cloudbar__btn " + (solid ? "eop-cloudbar__btn--solid" : "eop-cloudbar__btn--ghost"), onClick: go }, label);
+    const bar = (tone, note, action) => React.createElement("div", { className: "eop-cloudbar eop-probar" + (tone ? " eop-probar--" + tone : "") }, React.createElement("span", { className: "eop-cloudbar__dot" }), React.createElement("span", { className: "eop-cloudbar__title" }, "Easy Optimizer Pro"), React.createElement("span", { className: "eop-cloudbar__note" }, note), React.createElement("span", { style: { flex: 1 } }), action);
+    if (d.connected) {
+        const u = d.usage || {};
+        const sc = d.scores || {};
+        const mB = sc.before && sc.before.mobile != null ? sc.before.mobile : null;
+        const mA = sc.after && sc.after.mobile != null ? sc.after.mobile : null;
+        const dA = sc.after && sc.after.desktop != null ? sc.after.desktop : null;
+        if (Number(u.active || 0) === 0) {
+            if (u.reason === 'trial_expired') {
+                return bar('off', "Trial ended \u00b7 your site runs on your own server again", btn("Switch Pro back on", true));
+            }
+            if (u.reason === 'quota') {
+                return bar('warn', "This month's allowance is used \u00b7 your own server takes over until it resets", btn("Details"));
+            }
+            return bar('off', "Paused \u00b7 running on your own server", btn("Manage"));
+        }
+        if (onCloudTrial(d)) {
+            const days = Number(u.trial_days_left || 0);
+            if (days > 0 && days <= 3) {
+                return bar('warn', (days === 1 ? "Trial ends tomorrow" : "Trial ends in " + days + " days") + " \u00b7 images, CSS, JS & fonts go back to your server", btn("Keep Pro", true));
+            }
+            return bar('', "Trial" + (days > 0 ? " \u00b7 " + days + " days left" : "") + (mB !== null && mA !== null ? " \u00b7 mobile " + mB + " \u2192 " + mA + " so far" : ""), btn("View results"));
+        }
+        return bar('', "Active" + (mA !== null ? " \u00b7 mobile " + mA + (dA !== null ? " \u00b7 desktop " + dA : "") : " \u00b7 serving from 119 locations"), btn("View results"));
     }
-    // (2.7.6) Trial started from the panel, key not pasted yet. The edge is
-    // still off, so ask for the key rather than pitch a trial they already have.
-    if (d && d.trial_pending) {
-        return React.createElement("div", { className: "eop-cloudbar" }, React.createElement("span", { className: "eop-cloudbar__spark" }, "⚡"), React.createElement("span", { className: "eop-cloudbar__title" }, "Cloud Optimization"), React.createElement("span", { className: "eop-cloudbar__pitch" }, "Trial started — paste your license key to switch it on"), React.createElement("span", { style: { flex: 1 } }), React.createElement("button", { type: "button", className: "eop-cloudbar__btn eop-cloudbar__btn--solid", onClick: () => switchTab('flux') }, "Paste key"));
+    // (2.7.6) Trial started from the panel, key not pasted yet.
+    if (d.trial_pending) {
+        return bar('warn', "Trial ready \u00b7 paste the license key we emailed you to switch it on", btn("Paste key", true));
     }
-    return React.createElement("div", { className: "eop-cloudbar" }, React.createElement("span", { className: "eop-cloudbar__spark" }, "\u26a1"), React.createElement("span", { className: "eop-cloudbar__title" }, "Cloud Optimization"), React.createElement("span", { className: "eop-cloudbar__pitch" }, "Guaranteed 90+ PageSpeed scores"), React.createElement("span", { style: { flex: 1 } }), React.createElement("button", { type: "button", className: "eop-cloudbar__btn eop-cloudbar__btn--ghost", onClick: () => switchTab('flux') }, "Learn more"), React.createElement("button", { type: "button", className: "eop-cloudbar__btn eop-cloudbar__btn--solid", onClick: () => switchTab('flux') }, "Try Free Now"));
+    return null;
+}
+// (2.9.0) PRO POPUP. Every promo button opens this instead of sending the
+// user to the Cloud page. One popup for the whole app: the section the user
+// came from picks the title and goes first in the list. A site that already
+// has an account (trial over, paused, key not pasted) is sent to the Cloud
+// page instead, where that is handled.
+let __eopProOpen = null;
+function openPro(ctx) { if (__eopProOpen) {
+    __eopProOpen(ctx || 'bar');
+} }
+// (2.9.0) Titles say the outcome. The CDN one must not promise whole pages:
+// only CSS, JavaScript, fonts and images are served from the edge.
+const PRO_TITLES = {
+    speed: 'Know the day your site gets slower',
+    css: 'Load only the CSS each page uses',
+    cdn: 'Fast for every visitor, wherever they are',
+    bar: 'Get 90+ PageSpeed on mobile',
+    psi: 'Get 90+ PageSpeed on mobile',
+};
+const PRO_PRICE = '$4.90/month';
+const PRO_ROWS = [
+    ['speed', 'Speed Insights', 'trend', 'Weekly Google scores for 5 pages, real-visitor speed, and an email the day a score drops.'],
+    ['css', 'Smart CSS', 'brush', 'Removes unused CSS by testing every page in a real browser, for maximum accuracy.'],
+    ['cdn', 'Easy Optimizer CDN', 'cloud', 'CSS, JavaScript, fonts and images load from 119 locations near each visitor. No DNS change.'],
+    ['img', 'Smart Images', 'image', 'AVIF or WebP at the exact size each screen needs. 79% smaller on average.'],
+    ['load', 'Lighter on your host', 'chip', 'Image and CSS work runs on our servers, not yours.'],
+    ['keep', 'Everything free stays', 'check', 'Stop anytime. Your site goes back to free, and nothing breaks.'],
+];
+function ProPopup({ cloud, switchTab }) {
+    const [ctx, setCtx] = useState(null);
+    const [msg, setMsg] = useState('');
+    const seen = React.useRef(false);
+    useEffect(() => {
+        __eopProOpen = (c) => {
+            if (cloud && (cloud.connected || cloud.trial_pending)) {
+                switchTab('flux');
+                return;
+            }
+            setMsg('');
+            setCtx(c);
+            if (!seen.current) {
+                seen.current = true;
+                api.post('/cloud/event', { event: 'cloud_viewed' });
+            }
+        };
+        return () => { __eopProOpen = null; };
+    }, [cloud, switchTab]);
+    useEffect(() => {
+        if (!ctx) {
+            return;
+        }
+        const onKey = (e) => { if (e.key === 'Escape') {
+            setCtx(null);
+        } };
+        document.addEventListener('keydown', onKey);
+        return () => document.removeEventListener('keydown', onKey);
+    }, [ctx]);
+    if (!ctx) {
+        return null;
+    }
+    const rows = PRO_ROWS.filter((r) => r[0] === ctx).concat(PRO_ROWS.filter((r) => r[0] !== ctx));
+    // Same path as the Cloud page's trial button: the service connects the
+    // site itself; when it can't, the Cloud page asks for the key.
+    const trialStarted = (r) => {
+        setMsg('Trial started 🎉 Connecting this site…');
+        claimTrial(r, (res) => {
+            if (res && res.measuring) {
+                setMsg('Trial started 🎉 Measuring your current speed before Cloud switches on (about a minute)…');
+                return;
+            }
+            if (res && res.retry) {
+                return;
+            }
+            window.dispatchEvent(new Event('easyopt-cloud-changed'));
+            setCtx(null);
+            switchTab('flux');
+        });
+    };
+    // (2.9.0) A key bought on the website does not connect itself: this
+    // takes the user to the key box on the Pro tab.
+    const toKey = (e) => {
+        e.preventDefault();
+        setCtx(null);
+        switchTab('flux');
+        // The Pro tab loads its account state first, so wait for the box.
+        let tries = 0;
+        const find = () => {
+            const el = document.getElementById('eop-pro-key');
+            if (el) {
+                el.scrollIntoView({ block: 'center' });
+                el.focus();
+                return;
+            }
+            if (++tries < 40) {
+                setTimeout(find, 100);
+            }
+        };
+        setTimeout(find, 100);
+    };
+    // (2.9.0) Wide, two columns: about 480px tall, so the trial button is on
+    // a laptop screen without scrolling. Only the list scrolls on a phone.
+    return React.createElement("div", { className: "eop-promodal", role: "dialog", "aria-modal": "true", "aria-labelledby": "eop-promodal-title",
+        onClick: (e) => { if (e.target === e.currentTarget) {
+            setCtx(null);
+        } } }, React.createElement("div", { className: "eop-promodal__box" }, React.createElement("button", { type: "button", className: "eop-promodal__x", "aria-label": "Close", onClick: () => setCtx(null) }, React.createElement(Icon, { id: "x", cls: "eop-icon eop-icon--sm" })), React.createElement("div", { className: "eop-promodal__top" }, React.createElement("span", { className: "eop-promodal__tag" }, "⚡ Easy Optimizer Pro"), React.createElement("h2", { id: "eop-promodal-title" }, PRO_TITLES[ctx] || PRO_TITLES.bar), React.createElement("p", null, ctx === 'psi' || ctx === 'bar'
+        ? "14 days free. If we can't get you there, you don't pay."
+        : "14 days free. If we can't get you to 90+ on mobile, you don't pay.")), React.createElement("ul", { className: "eop-promodal__list" }, rows.map(([k, t, i, d]) => React.createElement("li", { key: k, className: k === ctx ? 'is-focus' : '' }, React.createElement("span", { className: "eop-promodal__ic" }, React.createElement(Icon, { id: i, cls: "eop-icon" })), React.createElement("div", null, React.createElement("b", null, t), React.createElement("span", null, d))))), React.createElement("div", { className: "eop-promodal__foot" }, React.createElement("button", { type: "button", className: "eop-btn eop-btn--solid eop-btn--lg eop-promodal__trial", autoFocus: true, disabled: !!msg,
+        onClick: () => openFreemiusCheckout({ onComplete: trialStarted }) }, "Start 14-day free trial"), React.createElement("div", { className: "eop-promodal__trust" }, msg || React.createElement(React.Fragment, null, React.createElement("b", { className: "eop-promodal__price" }, "Then from " + PRO_PRICE), "No card · Your site connects itself · Cancel anytime")), React.createElement("div", { className: "eop-promodal__links" }, React.createElement("span", null, "Already have a key? ", React.createElement("a", { href: "#", onClick: toKey }, "Connect")), React.createElement("a", { href: "https://fluxpress.io/easy-optimizer-pro/?utm_source=plugin&utm_medium=pro_popup", target: "_blank", rel: "noopener" }, "Plans and pricing →")))));
 }
 // (2.7.1) CLOUD OPTIMIZATION — the account screen (variant J).
 //
@@ -1309,7 +1712,7 @@ function ServiceBar({ switchTab, d }) {
 // connected every toggle is frozen and the trial is started through FREEMIUS,
 // not through us — we no longer run our own signup. Connecting a licence key
 // (the thing a Freemius trial hands back) is what unfreezes the switches.
-function FluxPressPanel({ settings, onChange, switchTab, showToast }) {
+function FluxPressPanel({ settings, onChange, switchTab, showToast, psiData }) {
     const [d, setD] = React.useState(null);
     const [busy, setBusy] = React.useState(false);
     const [keyVal, setKeyVal] = React.useState('');
@@ -1318,9 +1721,31 @@ function FluxPressPanel({ settings, onChange, switchTab, showToast }) {
     const [note, setNote] = React.useState({ text: '', kind: 'info' });
     const say = (text, kind) => setNote({ text: text, kind: kind || 'info' });
     const load = React.useCallback(() => { api.get('/cloud/usage').then((r) => setD(r || {})); }, []);
+    // (2.9.0) The bottom trial bar shows only once the pitch has scrolled away,
+    // so the same ask is never on screen twice.
+    const heroRef = React.useRef(null);
+    const [heroSeen, setHeroSeen] = React.useState(true);
+    React.useEffect(() => {
+        const el = heroRef.current;
+        if (!el || typeof IntersectionObserver === 'undefined') {
+            setHeroSeen(true);
+            return;
+        }
+        const io = new IntersectionObserver((es) => es.forEach((en) => setHeroSeen(en.isIntersecting)), { rootMargin: '-40px 0px 0px 0px' });
+        io.observe(el);
+        return () => io.disconnect();
+    }, [d]);
     React.useEffect(() => { load(); }, [load]);
+    // (2.9.0) First step of the trial funnel: the pitch was seen.
+    const viewed = React.useRef(false);
+    React.useEffect(() => {
+        if (d && !d.connected && !viewed.current) {
+            viewed.current = true;
+            api.post('/cloud/event', { event: 'cloud_viewed' });
+        }
+    }, [d]);
     if (!d) {
-        return React.createElement("div", { style: { display: "block" }, className: "eop-panel", id: "eop-panel-flux" }, React.createElement("h2", null, "Cloud Optimization"), React.createElement("p", { className: "description" }, "Checking your account\u2026"));
+        return React.createElement("div", { style: { display: "block" }, className: "eop-panel", id: "eop-panel-flux" }, React.createElement("h2", null, "Easy Optimizer Pro"), React.createElement("p", { className: "description" }, "Checking your account\u2026"));
     }
     const connected = !!d.connected;
     const u = d.usage || {};
@@ -1334,12 +1759,22 @@ function FluxPressPanel({ settings, onChange, switchTab, showToast }) {
     // (2.7.6) Remember the trial on the server so the ask for the key survives
     // a reload or a closed tab, then switch to it. The address comes from the
     // checkout response; the overlay never returns the key itself.
+    // (2.9.0) The server then connects the trial itself (claimTrial); the
+    // key ask only shows when that did not work.
     const trialStarted = (r) => {
-        const email = (r && r.user && r.user.email) || '';
-        api.post('/cloud/trial-started', { email: email }).then((res) => {
+        say('Trial started 🎉 Connecting this site…', 'ok');
+        claimTrial(r, (res) => {
+            if (res && res.measuring) {
+                say('Trial started 🎉 Measuring your current speed before Cloud switches on (about a minute)…', 'ok');
+                return;
+            }
             if (res && res.success) {
-                setD(Object.assign({}, d, { trial_pending: res.trial_pending }));
+                setD((prev) => Object.assign({}, prev, { trial_pending: res.trial_pending }));
                 window.dispatchEvent(new Event('easyopt-cloud-changed'));
+                if (res.retry) {
+                    return;
+                }
+                say(res.message || 'Check your email for your license key, then paste it below.', res.code === 'trial_used' ? 'error' : 'info');
                 return;
             }
             say('Trial started 🎉 Check your email for your license key, then paste it below.', 'ok');
@@ -1359,7 +1794,7 @@ function FluxPressPanel({ settings, onChange, switchTab, showToast }) {
         say('Connecting\u2026', 'info');
         api.post('/cloud/connect', { license_key: k }).then((r) => {
             if (r && r.success) {
-                say('Connected \u2014 loading your Cloud settings\u2026', 'ok');
+                say('Connected \u2014 loading Easy Optimizer Pro\u2026', 'ok');
                 // (2.7.4) No fixed one-second wait before the reload.
                 window.location.reload();
                 return;
@@ -1369,7 +1804,7 @@ function FluxPressPanel({ settings, onChange, switchTab, showToast }) {
         });
     };
     const disconnect = () => {
-        if (!window.confirm('Disconnect Cloud Optimization? Everything goes back to running on your own server. Nothing breaks.')) {
+        if (!window.confirm('Disconnect Easy Optimizer Pro? Everything goes back to running on your own server. Nothing breaks.')) {
             return;
         }
         setBusy(true);
@@ -1390,7 +1825,7 @@ function FluxPressPanel({ settings, onChange, switchTab, showToast }) {
     const noteEl = note.text
         ? React.createElement("p", { className: "eop-cloudnote", role: note.kind === 'error' ? 'alert' : 'status', style: { margin: '8px 0 0', fontSize: '13px', color: noteColor(note.kind), fontWeight: note.kind === 'info' ? 400 : 600 } }, note.text)
         : null;
-    const keyRow = (focus) => React.createElement("div", { className: "eop-keybox__row" }, React.createElement("input", { type: "text", value: keyVal, placeholder: "Paste your license key (starts with sk_)", disabled: busy, autoFocus: !!focus,
+    const keyRow = (focus) => React.createElement("div", { className: "eop-keybox__row" }, React.createElement("input", { type: "text", id: "eop-pro-key", value: keyVal, placeholder: "Paste your license key (starts with sk_)", disabled: busy, autoFocus: !!focus,
         onChange: (e) => setKeyVal(e.target.value),
         // (2.7.4) preventDefault: this box sits inside the settings <form>, so
         // Enter also submitted it and reloaded the page, wiping the message.
@@ -1399,25 +1834,38 @@ function FluxPressPanel({ settings, onChange, switchTab, showToast }) {
             doConnect();
         } },
         className: "eop-keybox__input" }), React.createElement("button", { type: "button", className: "eop-btn eop-btn--solid", disabled: busy, onClick: doConnect }, busy ? "Connecting…" : "Connect"));
-    // Every feature is locked until an account is connected; connecting
-    // unlocks the toggle. 'cloud' flips an edge-delivery setting, 'local' an
-    // on-server optimization, 'soon' is context only, 'outcome' is an X/check.
+    // (2.9.0) EASY OPTIMIZER PRO — design E. A top area that changes with the
+    // account state (pitch, trial, active, ended), the account row, what Pro
+    // did, then every feature as Free / With Pro. Numbers shown are only ones
+    // already measured: Cloud metering (images, bytes), the Cloud CSS answer
+    // files (pages) and the PageSpeed scores before and after connecting.
+    const sc = connected && d.scores ? d.scores : null;
+    const scB = sc && sc.before ? sc.before : null;
+    const scA = sc && sc.after ? sc.after : null;
+    const num = (v) => (v === null || v === undefined || v === '' ? null : Number(v));
+    const mB = num(scB && scB.mobile), mA = num(scA && scA.mobile);
+    const dB = num(scB && scB.desktop), dA = num(scA && scA.desktop);
+    const psiM = (psiData && psiData.results && psiData.results.mobile) || {};
+    const mobileNow = psiM.after && typeof psiM.after.score === 'number' ? psiM.after.score
+        : (psiM.before && typeof psiM.before.score === 'number' ? psiM.before.score : null);
+    const paidLive = live && !trial;
+    const trialTotal = Number(TRIAL_FALLBACK.days) || 14;
+    const ending = trial && live && daysLeft > 0 && daysLeft <= 3;
+    const imagesUsed = Number(u.images_used) || 0;
+    const usedBytes = Number(u.used_bytes) || 0;
+    const quotaBytes = Number(u.quota_bytes) || 0;
+    const cssPages = Number(d.css_pages) || 0;
+    const startTrial = () => openFreemiusCheckout({ onComplete: trialStarted });
+    const focusKey = (e) => { e.preventDefault(); const el = document.getElementById('eop-pro-key'); if (el) {
+        el.scrollIntoView({ block: 'center' });
+        el.focus();
+    } };
+    // (2.9.0) `tag` is the feature's name in the Pro popup, under the row.
     const rows = [
-        { name: 'Images', kind: 'cloud', toggle: 'easyopt_img_opt',
-            local: 'AVIF & WebP at fixed sizes', cloud: 'Per-device sizes from the edge' },
-        { name: 'CSS, JS & fonts', kind: 'cloud', toggle: 'easyopt_cloud_assets',
-            local: 'Served from your own server', cloud: 'Served from 119 edge locations' },
-        { name: 'JavaScript Optimization', kind: 'local',
-            on: Number(settings.easyopt_delay_js) === 1,
-            set: (v) => { if (v) {
-                onChange('easyopt_delay_js', '1');
-                onChange('easyopt_delay_js_exclude_jquery', '0');
-            }
-            else {
-                onChange('easyopt_delay_js', '0');
-            } },
-            local: 'Delay & defer on interaction', cloud: 'Delay & defer, scripts from the edge' },
-        { name: 'Unused CSS', kind: 'local',
+        { k: 'img', name: 'Images sized for every device', tag: 'Smart Images', kind: 'cloud', toggle: 'easyopt_img_opt',
+            local: 'AVIF & WebP at fixed sizes', cloud: 'Right size for each screen, served from 119 locations',
+            stat: imagesUsed > 0 ? imagesUsed.toLocaleString() + ' images served' : '' },
+        { k: 'css', name: 'Only the CSS each page uses', tag: 'Smart CSS', kind: 'local',
             on: Number(settings.easyopt_unused_css) === 1,
             set: (v) => { if (v) {
                 onChange('easyopt_unused_css', '1');
@@ -1428,91 +1876,154 @@ function FluxPressPanel({ settings, onChange, switchTab, showToast }) {
                 onChange('easyopt_unused_css', '0');
                 onChange('easyopt_cloud_unused_css', '0');
             } },
-            local: 'Beacon heuristic', cloud: 'Used CSS, stylesheets from the edge' },
-        { name: 'Font optimization', kind: 'local',
+            local: 'Worked out from the HTML', cloud: 'Tested in a real browser, so menus and sliders keep their style',
+            stat: cssPages > 0 ? 'Built for ' + cssPages.toLocaleString() + (cssPages === 1 ? ' page' : ' pages') : '' },
+        { k: 'cdn', name: 'CSS, JavaScript & fonts worldwide', tag: 'Easy Optimizer CDN', kind: 'cloud', toggle: 'easyopt_cloud_assets',
+            local: 'Served from your own server', cloud: 'Served from 119 locations, near every visitor', stat: '' },
+        { k: 'js', name: 'JavaScript on interaction', kind: 'local',
+            on: Number(settings.easyopt_delay_js) === 1,
+            set: (v) => { if (v) {
+                onChange('easyopt_delay_js', '1');
+                onChange('easyopt_delay_js_exclude_jquery', '0');
+            }
+            else {
+                onChange('easyopt_delay_js', '0');
+            } },
+            local: 'Delay & defer', cloud: 'Delay & defer, scripts from the global network', stat: '' },
+        { k: 'font', name: 'Fonts', kind: 'local',
             on: Number(settings.easyopt_lazyload_fonts) === 1,
             set: (v) => onChange('easyopt_lazyload_fonts', v ? '1' : '0'),
-            local: 'Preload + swap', cloud: 'Preload + swap, fonts from the edge' },
-        { name: 'HTML pages', kind: 'soon', local: 'Local page cache', cloud: 'Full-page edge cache' },
-        { name: '90+ scores, mobile & desktop', kind: 'outcome' },
-        { name: 'Priority Support', kind: 'outcome' },
+            local: 'Preload + swap', cloud: 'Preload + swap, fonts from the global network', stat: '' },
+        // (2.9.0) Nothing to switch: with Pro the row opens Speed Insights.
+        { k: 'speed', name: 'Speed checks', tag: 'Speed Insights', isNew: true, kind: 'link',
+            local: '3 tests a day, by hand', cloud: 'Weekly tests of 5 pages, 12 months of history, drop alerts, real-visitor speed', stat: '' },
     ];
-    const band = connected
-        ? React.createElement("div", { className: "eop-cloudhero eop-cloudhero--on" }, React.createElement("div", null, React.createElement("div", { className: "eop-cloudhero__row" }, React.createElement("span", { className: "eop-cloudhero__dot" }), React.createElement("strong", null, 
-        // (2.7.4) A Freemius trial used to read "Active", as if paid.
-        live
-            ? (trial ? (daysLeft > 0 ? "Trial \u00b7 " + daysLeft + (daysLeft === 1 ? " day left" : " days left") : "Trial") : "Active")
-            : (trialOver ? "Trial ended" : "Paused")), React.createElement("span", { className: "eop-cloudhero__acct" }, " \u00b7 account ", React.createElement("code", null, d.account))), inactive ? React.createElement("p", { className: "description", style: { margin: '8px 0 0' } }, trialOver
-            ? "Your trial has ended. Everything is running on your own server, free \u2014 upgrade to switch the cloud back on."
-            : u.reason === 'quota'
-                ? "You've used this month's allowance. Cloud delivery resumes when the month resets; your site works normally meanwhile."
-                : "Your plan is not active. Everything is running on your own server, free.") : null, noteEl), React.createElement("div", { style: { display: 'flex', gap: '8px', flexShrink: 0 } }, trial ? React.createElement("button", { type: "button", className: "eop-btn eop-btn--solid", disabled: busy, onClick: upgrade }, "Upgrade") : null, React.createElement("button", { type: "button", className: "eop-btn eop-btn--ghost", disabled: busy, onClick: disconnect }, "Disconnect")))
-        : pending
-            // (2.7.6) The key is the only step left, so it leads the tab.
-            ? React.createElement("div", { className: "eop-cloudpitch" }, React.createElement("div", { className: "eop-cloudhero eop-cloudhero--pitch" }, React.createElement("div", { className: "eop-cloudhero__pitchbody" }, React.createElement("h3", { className: "eop-cloudhero__hd eop-cloudhero__hd--lg" }, "Your trial is ready — one step left"), React.createElement("p", { className: "description", style: { margin: '8px 0 14px', maxWidth: '62ch' } }, "We emailed your license key to ", pending.email ? React.createElement("strong", null, pending.email) : "the address you used at checkout", ". It comes from Freemius, so check spam if it isn't there. Paste it below and Cloud switches on in under a minute."), keyRow(true), noteEl, React.createElement("p", { className: "description", style: { margin: '10px 0 0' } }, "Can't find the email? ", React.createElement("a", { href: (CFG() && CFG().recoverUrl) || 'https://customers.freemius.com/store/14517/password/recover', target: "_blank", rel: "noopener" }, "Get your key from your account"), "."))))
-            : React.createElement("div", { className: "eop-cloudpitch" }, React.createElement("div", { className: "eop-cloudhero eop-cloudhero--pitch" }, React.createElement("div", { className: "eop-gauge" }, React.createElement("svg", { viewBox: "0 0 132 132", width: "116", height: "116", "aria-hidden": "true" }, React.createElement("circle", { cx: 66, cy: 66, r: 58, fill: "none", stroke: "var(--eop-brand-soft)", strokeWidth: 12 }), React.createElement("circle", { cx: 66, cy: 66, r: 58, fill: "none", stroke: "var(--eop-brand)", strokeWidth: 12, strokeLinecap: "round", strokeDasharray: "364.4", strokeDashoffset: "14.6", transform: "rotate(-90 66 66)" })), React.createElement("div", { className: "eop-gauge__val" }, React.createElement("b", null, "96"), React.createElement("small", null, "Mobile"))), React.createElement("div", { className: "eop-cloudhero__pitchbody" }, React.createElement("h3", { className: "eop-cloudhero__hd eop-cloudhero__hd--lg" }, "Guaranteed 90+ PageSpeed \u2014 or you don't pay."), React.createElement("p", { className: "description", style: { margin: '8px 0 0', maxWidth: '46ch' } }, "Move images, CSS, JS and fonts onto our edge. We tune it until Google scores you 90+ on mobile and desktop."), React.createElement("div", { className: "eop-cloudhero__cta" }, React.createElement("button", { type: "button", className: "eop-btn eop-btn--solid eop-btn--lg", onClick: () => openFreemiusCheckout({ onComplete: trialStarted }) }, "Try It Free"), React.createElement("span", { className: "eop-cloudhero__trust" }, "14 days free \u00b7 No card \u00b7 Cancel anytime")))), React.createElement("div", { className: "eop-cloudstats" }, React.createElement("div", null, React.createElement("b", null, "119"), React.createElement("span", null, "edge locations")), React.createElement("div", null, React.createElement("b", null, "79%"), React.createElement("span", null, "smaller images")), React.createElement("div", null, React.createElement("b", null, "AVIF"), React.createElement("span", null, "per-browser")), React.createElement("div", null, React.createElement("b", null, "0"), React.createElement("span", null, "server load"))));
+    const rowOn = (r) => r.kind === 'cloud' ? (live && Number(settings[r.toggle]) === 1) : r.kind === 'link' ? live : (live && r.on);
+    // ── Top area ──
+    let top = null;
+    if (pending) {
+        // (2.7.6) The key is the only step left, so it leads the tab.
+        top = React.createElement("div", { className: "eop-pro-status is-ending" }, React.createElement("div", { className: "eop-pro-status__main" }, React.createElement("div", { className: "eop-pro-status__title" }, React.createElement("span", { className: "eop-pro-dot" }), React.createElement("h3", null, "Your trial is ready: one step left")), React.createElement("p", { className: "eop-pro-status__text" }, "We emailed your license key to ", pending.email ? React.createElement("strong", null, pending.email) : "the address you used at checkout", ". It comes from Freemius, so check spam if it isn't there. Paste it below and Pro switches on in under a minute."), keyRow(true), noteEl, React.createElement("p", { className: "eop-pro-status__text", style: { marginTop: '10px' } }, "Can't find the email? ", React.createElement("a", { href: (CFG() && CFG().recoverUrl) || 'https://customers.freemius.com/store/14517/password/recover', target: "_blank", rel: "noopener" }, "Get your key from your account"), ".")));
+    }
+    else if (!connected) {
+        top = React.createElement("div", { className: "eop-pro-hero", ref: heroRef }, mobileNow !== null ? React.createElement("div", { className: "eop-pro-hero__score" }, React.createElement(ScoreRing, { score: mobileNow, faded: false, label: "Mobile today", badge: null })) : null, React.createElement("div", { className: "eop-pro-hero__body" }, React.createElement("span", { className: "eop-pro-tag" }, "Easy Optimizer Pro"), React.createElement("h3", { className: "eop-pro-hero__hd" }, "Get 90+ on mobile, or you don't pay."), React.createElement("p", { className: "eop-pro-hero__lead" }, mobileNow !== null ? React.createElement(React.Fragment, null, "Your site scores ", React.createElement("strong", null, mobileNow), " on mobile today. ") : null, "Pro loads your images, CSS, JavaScript and fonts from 119 locations near each visitor, removes unused CSS by testing every page in a real browser, and checks your speed every week."), React.createElement("div", { className: "eop-pro-hero__cta" }, React.createElement("button", { type: "button", className: "eop-btn eop-btn--solid eop-btn--lg", disabled: busy, onClick: startTrial }, "Start 14-day free trial"), React.createElement("div", { className: "eop-pro-price" }, "Then from ", React.createElement("b", null, PRO_PRICE), " · ", React.createElement("a", { href: "https://fluxpress.io/easy-optimizer-pro/?utm_source=plugin&utm_medium=pro_tab", target: "_blank", rel: "noopener" }, "See plans"))), React.createElement("div", { className: "eop-pro-trust" }, React.createElement("span", null, "✓ No card"), React.createElement("span", null, "✓ Your site connects itself"), React.createElement("span", null, "✓ Nothing breaks if it ends")), noteEl));
+    }
+    else {
+        let cls = 'eop-pro-status', title, text, btn = null, small = null, extra = null;
+        if (live && trial) {
+            if (ending) {
+                cls += ' is-ending';
+            }
+            title = daysLeft > 1 ? "Your Pro trial ends in " + daysLeft + " days" : daysLeft === 1 ? "Your Pro trial ends tomorrow" : "Your Pro trial is on";
+            extra = daysLeft > 0 ? React.createElement("div", { className: "eop-pro-prog" + (ending ? '' : ' is-calm') }, React.createElement("i", { style: { width: Math.min(100, Math.max(4, (trialTotal - daysLeft) / trialTotal * 100)) + '%' } })) : null;
+            text = "After that, images, CSS, JavaScript and fonts go back to your own server"
+                + (mB !== null && dB !== null ? " and your scores return to about mobile " + mB + " · desktop " + dB : "")
+                + ". Nothing breaks.";
+            btn = React.createElement("button", { type: "button", className: "eop-btn eop-btn--solid eop-btn--lg", disabled: busy, onClick: upgrade }, "Keep Pro");
+            small = "Cancel anytime";
+        }
+        else if (paidLive) {
+            title = "Easy Optimizer Pro is active";
+            text = "Images, CSS, JavaScript and fonts are served from 119 locations worldwide.";
+            extra = quotaBytes > 0 ? React.createElement("div", { className: "eop-pro-meter" }, React.createElement("div", { className: "eop-pro-meter__lbl" }, React.createElement("span", null, "This month"), React.createElement("span", null, React.createElement("strong", null, fmtBytes(usedBytes)), " of " + fmtBytes(quotaBytes))), React.createElement("div", { className: "eop-pro-meter__bar" }, React.createElement("i", { style: { width: Math.min(100, usedBytes / quotaBytes * 100) + '%' } }))) : null;
+        }
+        else {
+            cls += ' is-off';
+            if (trialOver) {
+                title = "Your Pro trial has ended";
+                text = "Your site is running on your own server again, and everything still works."
+                    + (mB !== null && mA !== null ? " During the trial Pro took mobile from " + mB + " to " + mA + "." : "");
+                btn = React.createElement("button", { type: "button", className: "eop-btn eop-btn--solid eop-btn--lg", disabled: busy, onClick: upgrade }, "Switch Pro back on");
+                small = "Your settings are kept";
+            }
+            else if (u.reason === 'quota') {
+                title = "This month's allowance is used";
+                text = "Pro delivery resumes when the month resets. Your site works normally meanwhile, from your own server.";
+            }
+            else {
+                title = "Easy Optimizer Pro is paused";
+                text = "Your plan is not active. Everything is running on your own server, free.";
+                btn = React.createElement("button", { type: "button", className: "eop-btn eop-btn--solid eop-btn--lg", disabled: busy, onClick: upgrade }, "Switch Pro back on");
+            }
+        }
+        top = React.createElement("div", { className: cls }, React.createElement("div", { className: "eop-pro-status__main" }, React.createElement("div", { className: "eop-pro-status__title" }, React.createElement("span", { className: "eop-pro-dot" }), React.createElement("h3", null, title)), extra, React.createElement("p", { className: "eop-pro-status__text" }, text), noteEl), btn ? React.createElement("div", { className: "eop-pro-status__acts" }, btn, small ? React.createElement("span", null, small) : null) : null);
+    }
+    // ── Account & license (connected only), above the results ──
     // (2.8.2) Settings connect switched on that are still on. Disconnect puts
-    // them back; a trial that ends keeps them, so the tab says which.
+    // them back; a trial that ends keeps them, so the row says which.
     const FORCED_LABELS = {
-        easyopt_img_opt: 'Cloud images',
-        easyopt_cloud_assets: 'CSS, JS & fonts from the edge',
+        easyopt_img_opt: 'Pro images',
+        easyopt_cloud_assets: 'CSS, JS & fonts from the global network',
         easyopt_delay_js: 'Delay JavaScript',
         easyopt_delay_js_exclude_jquery: 'jQuery delayed too',
         easyopt_delay_js_external_only: 'your own scripts delayed too',
-        easyopt_unused_css: 'Remove Unused CSS',
+        easyopt_unused_css: 'Optimize CSS Delivery',
         easyopt_unused_css_behavior: 'stylesheets delayed',
+        // (2.9.0) No longer switched on by connect; kept for sites connected before.
         easyopt_lazyload_fonts: 'Smart Lazyload Fonts',
         easyopt_lcp_preload: 'LCP preload',
+        // (2.9.0) Switching Smart CSS on and its mode to Remove read as one.
+        easyopt_cloud_unused_css: 'Smart CSS (Remove)',
+        easyopt_cloud_css_mode: 'Smart CSS (Remove)',
     };
     const forcedNames = connected
-        ? (Array.isArray(d.forced) ? d.forced : []).map((k) => FORCED_LABELS[k]).filter(Boolean)
+        ? (Array.isArray(d.forced) ? d.forced : []).map((k) => FORCED_LABELS[k]).filter((n, i, all) => n && all.indexOf(n) === i)
         : [];
-    const forcedEl = forcedNames.length
-        ? React.createElement("p", { className: "description", style: { margin: '12px 0 0' } }, "Connecting switched these on: ", forcedNames.join(', '), ". ", inactive ? "They stay on while Cloud is paused. " : "", "Disconnect puts each one back the way it was.")
-        : null;
-    // (2.8.2) PageSpeed score on record when Cloud was connected, and the one
-    // measured about 30 minutes later.
-    const sc = connected && d.scores ? d.scores : null;
-    const scoreLine = (s) => {
-        const parts = [];
-        if (s && s.mobile != null) {
-            parts.push('mobile ' + s.mobile);
+    const planText = live
+        ? (trial ? (daysLeft > 1 ? "Trial · " + daysLeft + " days left" : daysLeft === 1 ? "Trial · ends tomorrow" : "Trial") : "Pro")
+        : (trialOver ? "Trial ended" : u.reason === 'quota' ? "Pro · allowance used" : "Not active");
+    const acct = connected ? React.createElement("details", { className: "eop-pro-acct" }, React.createElement("summary", null, "Account & license"), React.createElement("div", { className: "eop-pro-acct__grid" }, React.createElement("span", null, "Account"), React.createElement("span", null, React.createElement("code", null, d.account)), React.createElement("span", null, "Plan"), React.createElement("span", null, planText), forcedNames.length ? React.createElement("span", null, "Turned on by Pro") : null, forcedNames.length ? React.createElement("span", null, forcedNames.join(', ') + ". " + (inactive ? "They stay on while Pro is off. " : "") + "Disconnecting puts each one back the way it was.") : null, React.createElement("span", null), React.createElement("span", null, React.createElement("button", { type: "button", className: "eop-pro-quiet", disabled: busy, onClick: disconnect }, "Disconnect this site")))) : null;
+    // ── What Pro did (live only) ──
+    const kpi = (k, before, after) => React.createElement("div", { className: "eop-pro-kpi", key: k }, React.createElement("div", { className: "eop-pro-kpi__k" }, k), React.createElement("div", { className: "eop-pro-kpi__v" }, React.createElement("s", null, before), React.createElement("span", { className: "eop-pro-kpi__arr" }, "→"), after), React.createElement("div", { className: "eop-pro-kpi__d" + (after - before >= 3 ? '' : ' is-flat') }, (after - before >= 0 ? '+' : '') + (after - before) + " since Pro"));
+    const kpis = [];
+    if (live) {
+        if (mB !== null && mA !== null) {
+            kpis.push(kpi('Mobile score', mB, mA));
         }
-        if (s && s.desktop != null) {
-            parts.push('desktop ' + s.desktop);
+        if (dB !== null && dA !== null) {
+            kpis.push(kpi('Desktop score', dB, dA));
         }
-        return parts.join(' \u00b7 ');
-    };
-    const scBefore = sc ? scoreLine(sc.before) : '';
-    const scAfter = sc ? scoreLine(sc.after) : '';
-    const scoresEl = sc && (scBefore || scAfter || sc.pending)
-        ? React.createElement("p", { className: "description", style: { margin: '8px 0 0' } }, React.createElement("strong", null, "PageSpeed: "), scBefore ? "before Cloud " + scBefore + ". " : "", scAfter ? "With Cloud " + scAfter + "." : (sc.pending ? "The test with Cloud runs about 30 minutes after connecting." : ""))
-        : null;
-    return React.createElement("div", { style: { display: "block" }, className: "eop-panel", id: "eop-panel-flux" }, React.createElement("h2", null, "Cloud Optimization"), React.createElement("p", { className: "description", style: { marginTop: 0 } }, "One account upgrades features you already have. Anything left off keeps running on your own server, free."), band, forcedEl, scoresEl, React.createElement("table", { className: "eop-flux-tbl", style: { marginTop: '20px' } }, React.createElement("tbody", null, React.createElement("tr", null, React.createElement("th", null, "Feature"), React.createElement("th", null, "On your server"), React.createElement("th", null, "With Cloud"), React.createElement("th", { style: { textAlign: 'right' } }, connected ? "Cloud" : "")), rows.map((r) => React.createElement("tr", { key: r.name, className: r.kind === 'soon' ? 'is-soon' : '' }, React.createElement("td", { className: "eop-flux-tbl__name" }, React.createElement("strong", null, r.name)), r.kind === 'outcome'
-        ? React.createElement("td", null, React.createElement("span", { className: "eop-flux-x" }, "\u2715"))
-        : React.createElement("td", { className: "eop-flux-tbl__sub" }, r.local), r.kind === 'outcome'
-        ? React.createElement("td", null, React.createElement("span", { className: "eop-flux-check" }, "\u2713"))
-        : React.createElement("td", { className: "eop-flux-tbl__sub" }, r.cloud), React.createElement("td", { style: { textAlign: 'right' } }, r.kind === 'soon'
-        ? React.createElement("span", { className: "eop-flux-pill eop-flux-pill--soon" }, "Soon")
-        : r.kind === 'outcome'
-            ? null
-            : React.createElement("label", { className: "eop-flux-sw" + (live ? "" : " is-frozen"), title: live ? "" : "Connect an account to unlock" }, React.createElement("input", { type: "checkbox",
-                checked: r.kind === 'cloud' ? (live && Number(settings[r.toggle]) === 1) : (live && r.on),
-                disabled: !live,
-                onChange: () => { if (!live) {
-                    return;
-                } if (r.kind === 'cloud') {
+        if (mA === null && sc && sc.pending) {
+            kpis.push(React.createElement("div", { className: "eop-pro-kpi", key: "pending" }, React.createElement("div", { className: "eop-pro-kpi__k" }, "Speed test with Pro"), React.createElement("div", { className: "eop-pro-kpi__v", style: { fontSize: '16px' } }, "In a few minutes"), React.createElement("div", { className: "eop-pro-kpi__d is-flat" }, "after connecting")));
+        }
+        if (usedBytes > 0) {
+            kpis.push(React.createElement("div", { className: "eop-pro-kpi", key: "bytes" }, React.createElement("div", { className: "eop-pro-kpi__k" }, "Served by Pro"), React.createElement("div", { className: "eop-pro-kpi__v" }, fmtBytes(usedBytes)), React.createElement("div", { className: "eop-pro-kpi__d is-flat" }, "this month, not from your host")));
+        }
+        if (imagesUsed > 0) {
+            kpis.push(React.createElement("div", { className: "eop-pro-kpi", key: "img" }, React.createElement("div", { className: "eop-pro-kpi__k" }, "Images optimized"), React.createElement("div", { className: "eop-pro-kpi__v" }, imagesUsed.toLocaleString()), React.createElement("div", { className: "eop-pro-kpi__d is-flat" }, "sized for each device")));
+        }
+    }
+    const results = kpis.length ? React.createElement(React.Fragment, null, React.createElement("div", { className: "eop-pro-sec" }, React.createElement("h3", null, "What Pro did for your site"), React.createElement("span", null, trial ? "Since you started the trial" : "Since you connected")), React.createElement("div", { className: "eop-pro-kpis" }, kpis)) : null;
+    // ── Feature table ──
+    const table = React.createElement("table", { className: "eop-pro-tbl" }, React.createElement("tbody", null, React.createElement("tr", { className: "eop-pro-tbl__head" }, React.createElement("th", null, "Feature"), React.createElement("th", null, "Free"), React.createElement("th", { className: "is-pro" }, "With Pro"), React.createElement("th", { style: { textAlign: 'right' } }, live ? "Pro" : "")), rows.map((r) => React.createElement("tr", { key: r.k }, React.createElement("td", { className: "eop-pro-tbl__feat" }, React.createElement("strong", null, r.name, r.isNew ? React.createElement("span", { className: "eop-pro-new" }, "New") : null), r.tag ? React.createElement("small", null, r.tag) : null), React.createElement("td", { className: "eop-pro-tbl__free", "data-l": "Free" }, r.local), React.createElement("td", { className: "eop-pro-tbl__pro", "data-l": "With Pro" }, React.createElement("span", { className: "eop-pro-tbl__prov" }, React.createElement("span", { className: "eop-pro-chk" }, "✓"), r.cloud), rowOn(r) && r.stat ? React.createElement("span", { className: "eop-pro-tbl__live" }, r.stat) : null), React.createElement("td", { className: "eop-pro-tbl__r" }, live && r.kind === 'link'
+        ? React.createElement("button", { type: "button", className: "eop-pro-quiet", onClick: () => switchTab('speed') }, "Open")
+        : live
+            ? React.createElement("label", { className: "eop-flux-sw" }, React.createElement("input", { type: "checkbox", checked: rowOn(r), "aria-label": r.name,
+                onChange: () => { if (r.kind === 'cloud') {
                     onChange(r.toggle, Number(settings[r.toggle]) === 1 ? '0' : '1');
                 }
                 else {
                     r.set(!r.on);
-                } } }), React.createElement("span", { className: "eop-flux-sw__track" }, React.createElement("span", { className: "eop-flux-sw__knob" })), !live ? React.createElement("span", { className: "eop-flux-sw__lock" }, "\ud83d\udd12") : null)))))), React.createElement("p", { className: "description", style: { marginTop: '10px' } }, "Edge delivery unlocks when you connect an account. Guaranteed best possible result."), !connected && !pending ? React.createElement("div", { className: "eop-keybox" }, React.createElement("div", { className: "eop-keybox__label" }, "Already started a trial or bought a plan?"), keyRow(false), noteEl) : null);
+                } } }), React.createElement("span", { className: "eop-flux-sw__track" }, React.createElement("span", { className: "eop-flux-sw__knob" })))
+            : React.createElement("span", { className: "eop-pro-lock" }, React.createElement(Icon, { id: "lock", cls: "eop-icon eop-icon--xs" }), "Pro"))))));
+    const guarantee = live && mA !== null && mA < 90 ? React.createElement("div", { className: "eop-pro-guar" }, React.createElement(Icon, { id: "check", cls: "eop-icon" }), React.createElement("div", null, React.createElement("strong", null, "Mobile is at " + mA + ". "), "Your 90+ guarantee covers this: we'll tune your site until it gets there, or you don't pay."), React.createElement("a", { className: "eop-btn eop-btn--ghost eop-btn--sm", href: "https://fluxpress.io/contact/?utm_source=plugin&utm_medium=pro_guarantee", target: "_blank", rel: "noopener" }, "Get help reaching 90")) : null;
+    // (2.9.0) The pitch only (never connected, no key waiting): how the trial
+    // runs, the guarantee's terms and the questions people ask before trying.
+    const pitch = !connected && !pending;
+    const steps = pitch ? React.createElement(React.Fragment, null, React.createElement("div", { className: "eop-pro-sec" }, React.createElement("h3", null, "How the trial works")), React.createElement("ol", { className: "eop-pro-steps" }, [['Enter your email', 'Your 14-day trial starts at once. No card, nothing to install.'],
+        ['Your site connects itself', 'About a minute. Your speed before Pro is saved, so you see the real difference.'],
+        ['Watch your score climb', 'Speed Insights shows before and after, and emails you if it ever drops.']]
+        .map(([t, p], i) => React.createElement("li", { key: i }, React.createElement("span", { className: "eop-pro-steps__n" }, i + 1), React.createElement("b", null, t), React.createElement("p", null, p))))) : null;
+    const promise = pitch ? React.createElement("div", { className: "eop-pro-promise" }, React.createElement("span", { className: "eop-pro-promise__ic" }, React.createElement(Icon, { id: "shield", cls: "eop-icon" })), React.createElement("div", null, React.createElement("h3", null, "The 90+ guarantee"), React.createElement("p", null, "If your home page doesn't reach 90+ on mobile in Google PageSpeed within 14 days, we tune it with you. If we still can't get it there, you get a full refund."))) : null;
+    const faq = pitch ? React.createElement(React.Fragment, null, React.createElement("div", { className: "eop-pro-sec" }, React.createElement("h3", null, "Questions")), React.createElement("div", { className: "eop-pro-faq" }, [['Do I need a card for the trial?', 'No. Just your email. You only pay if you pick a plan.'],
+        ['What happens when the trial ends?', 'Pro switches off and your site goes back to the free plugin. Nothing breaks and nothing is deleted.'],
+        ['Do I have to copy a license key?', 'No. Start the trial here and your site connects itself. If you bought on our website, paste the key from your email in the box below.'],
+        ['Does it work with Cloudflare and my host?', 'Yes. No DNS change and no CDN account. It works next to Cloudflare and with your current host.'],
+        ['Can I use Pro on more than one site?', 'Yes. Plans cover 1 site, 3 sites or unlimited sites. Paste the same key on each site.']]
+        .map(([q, a], i) => React.createElement("details", { key: i, open: i === 0 }, React.createElement("summary", null, q), React.createElement("p", null, a))))) : null;
+    return React.createElement("div", { style: { display: "block" }, className: "eop-panel eop-pro", id: "eop-panel-flux" }, React.createElement("h2", null, "Easy Optimizer Pro"), top, steps, acct, results, React.createElement("div", { className: "eop-pro-sec eop-pro-sec--table" }, React.createElement("div", null, React.createElement("h3", null, "What Pro adds to each feature"), React.createElement("p", null, "Anything you switch off keeps running on your own server, free.")), !connected && !pending ? React.createElement("span", null, "Already have a key? ", React.createElement("a", { href: "#", onClick: focusKey }, "Connect")) : null), table, guarantee, promise, faq, !connected && !pending ? React.createElement("div", { className: "eop-keybox" }, React.createElement("div", { className: "eop-keybox__label" }, "Already started a trial or bought a plan?"), keyRow(false), noteEl) : null, !connected && !pending ? React.createElement("div", { className: "eop-pro-sticky" + (heroSeen ? ' is-hidden' : ''), "aria-hidden": heroSeen ? 'true' : 'false' }, React.createElement("div", null, React.createElement("strong", null, "Get 90+ on mobile, or you don't pay."), React.createElement("span", null, "14 days free · No card · Then from " + PRO_PRICE)), React.createElement("button", { type: "button", className: "eop-btn eop-btn--solid", tabIndex: heroSeen ? -1 : 0, disabled: busy, onClick: startTrial }, "Start free trial")) : null);
 }
 function AdaptiveImagesPanel({ settings, onChange, applyServerSettings }) {
-    // A site already on the v2.5 per-zone service keeps its existing panel
-    // untouched — the migration is opt-in, not something that happens to
-    // someone mid-session.
-    const legacyConnected = Number(settings.easyopt_fluxcdn_verified) === 1;
     const [state, setState] = useState('loading');
     const [cloud, setCloud] = useState(null);
     const [analysis, setAnalysis] = useState(null);
@@ -1532,8 +2043,7 @@ function AdaptiveImagesPanel({ settings, onChange, applyServerSettings }) {
             setState(r && r.connected ? 'connected' : (r && r.analysis ? 'analyzed' : 'idle'));
         }).catch(() => setState('idle'));
     }, []);
-    useEffect(() => { if (!legacyConnected)
-        refresh(); }, [legacyConnected, refresh]);
+    useEffect(() => { refresh(); }, [refresh]);
     const doAnalyze = () => {
         // Remember where we came from. A connected customer re-checking their
         // images must land back on their account panel, not in the signup
@@ -1582,7 +2092,23 @@ function AdaptiveImagesPanel({ settings, onChange, applyServerSettings }) {
     const doTrial = () => {
         openFreemiusCheckout({
             email: email,
-            onComplete: () => { setShowKey(true); setMsg(''); setState('trialstarted'); },
+            onComplete: (r) => {
+                setShowKey(true);
+                setMsg('');
+                setState('trialstarted');
+                // (2.9.0) Connect without the paste when the service can.
+                claimTrial(r, (res) => {
+                    if (res && res.measuring) {
+                        setMsg('Measuring your current speed before Cloud switches on (about a minute)…');
+                        setMsgColor(noteColor('info'));
+                        return;
+                    }
+                    if (res && res.message && !res.retry) {
+                        setMsg(res.message);
+                        setMsgColor(noteColor(res.code === 'trial_used' ? 'error' : 'info'));
+                    }
+                });
+            },
         });
     };
     const doConnect = () => {
@@ -1643,11 +2169,6 @@ function AdaptiveImagesPanel({ settings, onChange, applyServerSettings }) {
         setBusy(true);
         startCloudUpgrade(plan, (text, kind) => { setMsg(text); setMsgColor(noteColor(kind)); }).then(() => setBusy(false));
     };
-    if (legacyConnected) {
-        // Existing v2.5 connection — hand straight back to the panel they
-        // already know. Nothing about their setup changes.
-        return React.createElement(ImageCdnPanel, { settings: settings, onChange: onChange, applyServerSettings: applyServerSettings });
-    }
     const msgEl = msg
         ? React.createElement("p", { style: { margin: '10px 0 0', color: msgColor, fontSize: '13px' } }, msg, fallback ? React.createElement("a", { href: fallback, target: "_blank", rel: "noopener", style: { marginLeft: '8px' } }, "Continue in your browser →") : null, upgradeUrl ? React.createElement("a", { href: upgradeUrl, target: "_blank", rel: "noopener", style: { marginLeft: '8px', fontWeight: 600 } }, "Upgrade to Pro →") : null)
         : null;
@@ -1661,7 +2182,7 @@ function AdaptiveImagesPanel({ settings, onChange, applyServerSettings }) {
     // ── Connected ─────────────────────────────────────
     if (state === 'connected' && cloud) {
         const u = cloud.usage || {};
-        const isTrial = cloud.plan === 'trial' || cloud.plan === 'free'; // unpaid: token signing, image cap
+        const isTrial = cloud.plan === 'trial'; // unpaid: token signing, image cap
         // (2.7.4) Any trial, including a Freemius trial licence (paid mechanics),
         // for what the customer is TOLD; it used to read "Paid plan".
         const onTrial = onCloudTrial(cloud);
@@ -1723,7 +2244,7 @@ function AdaptiveImagesPanel({ settings, onChange, applyServerSettings }) {
             : "You are running out of room. ") : null, 
         // (2.7.4) A Freemius trial already has the paid allowance, so
         // "Paid removes the limits" was not true for it.
-        isTrial ? React.createElement("strong", null, "Paid removes the limits") : React.createElement("strong", null, "Keep Cloud Optimization after your trial"), isTrial
+        isTrial ? React.createElement("strong", null, "Paid removes the limits") : React.createElement("strong", null, "Keep Easy Optimizer Pro after your trial"), isTrial
             ? " — unlimited images and 100× the bandwidth (100 GB), so every page stays fully optimized as your traffic grows. From $4.90/mo, cancel anytime."
             : " — upgrade the license you already have; your site, settings and key stay exactly the same. From $4.90/mo, cancel anytime."), React.createElement("p", { style: { margin: '10px 0 0' } }, React.createElement("button", { type: "button", className: "button button-primary", disabled: busy, onClick: () => doUpgrade('single') }, "Upgrade"), React.createElement("a", { href: (u.pricing_url || 'https://fluxpress.io/') + "?utm_source=plugin&utm_medium=cloud_panel", target: "_blank", rel: "noopener", style: { marginLeft: '12px', fontSize: '13px' } }, "Compare plans →"))), 
         // A customer who bought on the website must be able to paste
@@ -1803,102 +2324,8 @@ function CloudSettings({ settings, onChange, isFree }) {
             { value: '75', label: '75' },
             { value: '70', label: '70' },
             { value: '60', label: '60 — smallest files' },
-        ] }), React.createElement("div", { className: "easyopt-row" }, React.createElement("label", { htmlFor: "easyopt_fluxcdn_max_width" }, "Max image width (px)"), React.createElement("input", { type: "number", id: "easyopt_fluxcdn_max_width", name: "easyopt_fluxcdn_max_width", min: 0, max: 4096, step: 1, value: settings.easyopt_fluxcdn_max_width === '' ? 2560 : Number(settings.easyopt_fluxcdn_max_width), onChange: (e) => onChange('easyopt_fluxcdn_max_width', e.target.value), style: { width: '90px' } })), React.createElement("p", { className: "description" }, "Shrinks oversized images when delivered; never enlarges. 2560 matches WordPress's big-image limit. 0 turns it off."), React.createElement(Check, { name: "easyopt_fluxcdn_srcset_resize", label: "Exact srcset sizes", bold: true, settings: settings, onChange: onChange, desc: isFree
-            ? "Delivers each image size at its exact width. On the free plan, images use a fixed set of widths; paid plans size every one exactly."
-            : "Resizes each srcset size to its exact width, so every device downloads only the pixels it shows." }), React.createElement(Check, { name: "easyopt_fluxcdn_error_fallback", label: "Fallback to original on error", bold: true, settings: settings, onChange: onChange, desc: "If an optimized image fails to load, the browser shows the original instead, so images don't appear broken." }), React.createElement(PopupField, { name: "easyopt_image_exclude", title: "Exclude from CDN", help: "Class names or file paths to skip.", placeholder: ".no-cdn\n/uploads/2024/", value: settings.easyopt_image_exclude, onChange: onChange }), CFG().isElementor && React.createElement("div", { style: { marginTop: '14px' } }, React.createElement(Check, { name: "easyopt_elementor_bg_cdn", label: "Rewrite Elementor Background Images", bold: true, settings: settings, onChange: onChange, desc: "Also serves Elementor background images through the CDN." }))));
+        ] }), React.createElement("div", { className: "easyopt-row" }, React.createElement("label", { htmlFor: "easyopt_fluxcdn_max_width" }, "Max image width (px)"), React.createElement("input", { type: "number", id: "easyopt_fluxcdn_max_width", name: "easyopt_fluxcdn_max_width", min: 0, max: 4096, step: 1, value: settings.easyopt_fluxcdn_max_width === '' ? 2560 : Number(settings.easyopt_fluxcdn_max_width), onChange: (e) => onChange('easyopt_fluxcdn_max_width', e.target.value), style: { width: '90px' } })), React.createElement("p", { className: "description" }, "Shrinks oversized images when delivered; never enlarges. 2560 matches WordPress's big-image limit. 0 turns it off."), React.createElement(Check, { name: "easyopt_fluxcdn_srcset_resize", label: "Exact srcset sizes", bold: true, settings: settings, onChange: onChange, desc: "Resizes each srcset size to its exact width, so every device downloads only the pixels it shows." }), React.createElement(Check, { name: "easyopt_fluxcdn_error_fallback", label: "Fallback to original on error", bold: true, settings: settings, onChange: onChange, desc: "If an optimized image fails to load, the browser shows the original instead, so images don't appear broken." }), React.createElement(PopupField, { name: "easyopt_image_exclude", title: "Exclude from CDN", help: "Class names or file paths to skip.", placeholder: ".no-cdn\n/uploads/2024/", value: settings.easyopt_image_exclude, onChange: onChange }), CFG().isElementor && React.createElement("div", { style: { marginTop: '14px' } }, React.createElement(Check, { name: "easyopt_elementor_bg_cdn", label: "Rewrite Elementor Background Images", bold: true, settings: settings, onChange: onChange, desc: "Also serves Elementor background images through the CDN." }))));
 }
-function ImageCdnPanel({ settings, onChange, applyServerSettings }) {
-    const on = Number(settings.easyopt_img_opt) === 1;
-    const isElementor = CFG().isElementor;
-    // (2.8.0) The stored key stays on the server; its hint is
-    // "fpcdn_{account}.…{last4}" (EasyOpt_Config::secret_hints()).
-    const storedKey = secretHint('easyopt_fluxcdn_api_key');
-    const verified = Number(settings.easyopt_fluxcdn_verified) === 1;
-    const connected = verified && /^fpcdn_[a-z0-9][a-z0-9_-]{2,31}\./.test(storedKey);
-    const account = connected ? storedKey.replace(/^fpcdn_/, '').split('.')[0] : '';
-    const [keyInput, setKeyInput] = useState('');
-    const [endpointInput, setEndpointInput] = useState(settings.easyopt_fluxcdn_endpoint || '');
-    const [busy, setBusy] = useState(false);
-    const [msg, setMsg] = useState('');
-    const [msgColor, setMsgColor] = useState('');
-    const maxWidth = settings.easyopt_fluxcdn_max_width === '' ? 2560 : Number(settings.easyopt_fluxcdn_max_width);
-    const doConnect = () => {
-        const key = keyInput.trim();
-        if (!key) {
-            setMsg('Paste your license key first.');
-            setMsgColor('var(--eop-danger)');
-            return;
-        }
-        setBusy(true);
-        setMsg('Verifying key and requesting a test image through the CDN…');
-        setMsgColor('');
-        api.post('/fluxcdn/connect', { api_key: key }).then((r) => {
-            setBusy(false);
-            if (r && r.success) {
-                applyServerSettings({
-                    easyopt_fluxcdn_api_key: key,
-                    easyopt_fluxcdn_verified: '1',
-                });
-                setKeyInput('');
-                setMsg((r.message) || 'Connected! Reloading…');
-                setMsgColor('var(--eop-success)');
-                setTimeout(function () { window.location.reload(); }, r.ssl_prov ? 1500 : 900);
-            }
-            else {
-                applyServerSettings({ easyopt_fluxcdn_verified: '0' });
-                setMsg((r && r.message) || 'Connection failed.');
-                setMsgColor('var(--eop-danger)');
-            }
-        }).catch(() => { setBusy(false); setMsg('Connection failed — could not reach the server. Please try again.'); setMsgColor('var(--eop-danger)'); });
-    };
-    const doDisconnect = () => {
-        if (!confirm('Disconnect FluxCDN? Images will be served from your own server again.'))
-            return;
-        setBusy(true);
-        api.post('/fluxcdn/disconnect').then((r) => {
-            setBusy(false);
-            setMsg((r && r.message) || 'Disconnected.');
-            setMsgColor('');
-            delete SECRET_HINTS.easyopt_fluxcdn_api_key;
-            applyServerSettings({ easyopt_fluxcdn_api_key: '', easyopt_fluxcdn_verified: '0' });
-        }).catch(() => { setBusy(false); });
-    };
-    const maskedKey = connected ? storedKey : '';
-    const [usage, setUsage] = useState(null);
-    const [probeState, setProbeState] = useState('');
-    useEffect(() => {
-        if (connected) {
-            api.get('/fluxcdn/usage?force=1').then((r) => {
-                if (r && r.license_status === 'revoked') {
-                    window.location.reload();
-                    return;
-                }
-                if (r && r.quota_bytes > 0)
-                    setUsage(r);
-                if (r && r.probe_state)
-                    setProbeState(r.probe_state);
-            }).catch(() => { });
-        }
-    }, [connected]);
-    const usedGB = usage ? (usage.used_bytes / 1e9) : 0;
-    const quotaGB = usage ? (usage.quota_bytes / 1e9) : 0;
-    const usedPct = usage ? Math.min(100, Math.round(usedGB / quotaGB * 100)) : 0;
-    return (React.createElement("div", { style: { display: "block" }, className: "eop-panel", id: "eop-panel-imgopt" }, React.createElement("h2", null, "Adaptive Images — automatic AVIF/WebP & resizing, delivered globally"), !connected && React.createElement("div", { className: "eop-callout" }, React.createElement("h3", null, "Serve next-gen images from 119 global locations — without touching your server"), React.createElement("p", null, React.createElement("strong", null, "AVIF + WebP automatically, per browser."), " No bulk-conversion queues, no credits — every image you've ever uploaded is optimized instantly, on the fly."), React.createElement("p", null, React.createElement("strong", null, "Zero server load, zero disk bloat."), " Local optimizers store 2\u20133 extra copies of every thumbnail and burn your CPU. FluxCDN transforms at the edge — your originals are never modified."), React.createElement("p", null, React.createElement("strong", null, "Exactly-sized images from the nearest edge."), " Smaller downloads, faster LCP, better Core Web Vitals — measure it yourself with the built-in Speed Test."), React.createElement("p", { className: "description" }, "Fully reversible — disconnect anytime and your originals serve exactly as before. If the CDN is ever unreachable, original images load automatically."), !connected && React.createElement("p", { style: { marginTop: '10px' } }, React.createElement("a", { className: "button button-primary", href: "https://fluxpress.io/fluxpress-adaptive-images/?utm_source=plugin&utm_medium=imgcdn_panel#pricing", target: "_blank", rel: "noopener" }, "Try It Free \u2192"), React.createElement("span", { style: { marginLeft: '10px', fontSize: '12px', color: '#666' } }, "Instant setup \u2022 No card needed \u2022 $4.90/mo after the trial"))), !connected && (React.createElement("div", { className: "eop-callout", style: { borderLeft: '3px solid var(--eop-accent, #2271b1)' } }, React.createElement("h3", null, "Already have a license? Connect it here"), React.createElement("div", { className: "easyopt-row", style: { marginTop: '10px' } }, React.createElement("label", { htmlFor: "easyopt_fluxcdn_key_input" }, "License Key"), React.createElement("input", { type: "password", id: "easyopt_fluxcdn_key_input", value: keyInput, placeholder: "Your FluxCDN license key", onChange: (e) => setKeyInput(e.target.value), autoComplete: "new-password", style: { minWidth: '420px', fontFamily: 'monospace' } })), React.createElement("div", { className: "easyopt-field-row", style: { marginTop: '12px' } }, React.createElement("button", { type: "button", className: "button button-primary", disabled: busy, onClick: doConnect }, busy ? 'Connecting…' : 'Connect'), React.createElement("span", { style: { marginLeft: '12px', color: msgColor, fontSize: '13px' } }, msg)))), connected && (probeState === 'ssl_pending' || probeState === 'warming') && React.createElement("div", { className: "notice notice-info inline", style: { margin: '10px 0', padding: '8px 12px' } }, React.createElement("strong", null, "Warming up — your CDN's SSL certificate is being issued. "), "Images serve from your own server until it's confirmed (usually 1\u20133 minutes), then optimization starts automatically."), connected && probeState === 'origin_blocked' && React.createElement("div", { className: "notice notice-warning inline", style: { margin: '10px 0', padding: '8px 12px' } }, React.createElement("strong", null, "Your hosting firewall is blocking image delivery. "), "Ask your host to whitelist the \"FluxCDN/1.0\" user agent, then click Test. Images serve from your own server until then."), connected && (React.createElement("div", { className: "eop-callout", style: { borderLeft: '3px solid var(--eop-success, #0c9d57)' } }, React.createElement("p", { style: { margin: 0 } }, React.createElement("strong", null, "\u2713 Connected"), " — account ", React.createElement("code", null, account), " (", React.createElement("code", null, maskedKey), ") ", React.createElement("button", { type: "button", className: "button button-secondary", style: { marginLeft: '10px' }, disabled: busy, onClick: doDisconnect }, "Disconnect")), usage && React.createElement("div", { style: { marginTop: '10px' } }, React.createElement("div", { style: { fontSize: '12px', marginBottom: '4px' } }, (usedGB < 1 ? (usage.used_bytes / 1048576).toFixed(1) + " MB" : usedGB.toFixed(1) + " GB") + " of " + quotaGB.toFixed(0) + " GB used this month" + (usedPct >= 100 ? " — quota reached, images are serving from your server" : "")), React.createElement("div", { style: { background: '#e2e4e7', borderRadius: '4px', height: '8px', overflow: 'hidden', maxWidth: '420px' } }, React.createElement("div", { style: { width: usedPct + '%', height: '100%', background: usedPct >= 90 ? '#d63638' : (usedPct >= 70 ? '#dba617' : '#0c9d57') } })), usedPct >= 70 && React.createElement("a", { href: "https://fluxpress.io/fluxpress-adaptive-images/?utm_source=plugin&utm_medium=usage_bar#pricing", target: "_blank", rel: "noopener", style: { fontSize: '12px' } }, "Upgrade for more bandwidth \u2192")), msg && React.createElement("p", { style: { margin: '8px 0 0', color: msgColor, fontSize: '13px' } }, msg))), React.createElement("div", { style: !connected ? { opacity: 0.45, pointerEvents: 'none' } : {} }, React.createElement("label", null, React.createElement("input", { type: "checkbox", id: "easyopt_img_opt", name: "easyopt_img_opt", value: "1", checked: on, disabled: !connected, onChange: () => onChange('easyopt_img_opt', on ? '0' : '1') }), " ", React.createElement("strong", null, "Enable Real-Time Delivery")), React.createElement("div", { className: "imgoptfield", style: !on ? { display: 'none' } : {} }, React.createElement(SelectField, { name: "easyopt_fluxcdn_format", label: "Output format", settings: settings, onChange: onChange, options: [
-            { value: 'auto', label: 'Auto (recommended) — AVIF, then WebP, then original, per browser' },
-            { value: 'webp', label: 'Always WebP' },
-            { value: 'avif', label: 'Always AVIF (large images fall back to WebP)' },
-        ] }), React.createElement(SelectField, { name: "easyopt_fluxcdn_quality", label: "Quality", settings: settings, onChange: onChange, options: [
-            { value: '0', label: 'Smart (recommended) — automatically picks the best quality for each browser and format (AVIF / WebP / JPEG)' },
-            { value: '85', label: '85 — highest' },
-            { value: '80', label: '80' },
-            { value: '75', label: '75' },
-            { value: '70', label: '70' },
-            { value: '60', label: '60 — smallest files' },
-        ] }), React.createElement("div", { className: "easyopt-row" }, React.createElement("label", { htmlFor: "easyopt_fluxcdn_max_width" }, "Max image width (px)"), React.createElement("input", { type: "number", id: "easyopt_fluxcdn_max_width", name: "easyopt_fluxcdn_max_width", min: 0, max: 4096, step: 1, value: maxWidth, onChange: (e) => onChange('easyopt_fluxcdn_max_width', e.target.value), style: { width: '90px' } })), React.createElement("p", { className: "description" }, "Caps oversized originals — images are never upscaled. 2560 matches WordPress' large-image threshold. 0 disables the cap."), React.createElement(Check, { name: "easyopt_fluxcdn_srcset_resize", label: "Exact srcset sizes", bold: true, settings: settings, onChange: onChange, desc: "Resize each responsive (srcset) candidate to its declared width, so every device downloads exactly the pixels it renders." }), React.createElement(Check, { name: "easyopt_fluxcdn_error_fallback", label: "Fallback to original on error", bold: true, settings: settings, onChange: onChange, desc: "If a CDN image fails to load in the browser, automatically swap back to the original image URL. Keeps images from ever appearing broken." }), React.createElement(PopupField, { name: "easyopt_image_exclude", title: "Exclude from CDN", help: "Class names, file paths to skip.", placeholder: ".no-cdn\n/uploads/2024/", value: settings.easyopt_image_exclude, onChange: onChange }), isElementor && (React.createElement("div", { style: { marginTop: '14px' } }, React.createElement(Check, { name: "easyopt_elementor_bg_cdn", label: "Rewrite Elementor Background Images", bold: true, settings: settings, onChange: onChange, desc: "Applies CDN rewriting to Elementor's inline background-image styles." })))))));
-}
-// ═══════════════════════════════════════════════════
-//  BLOAT PANEL — without heartbeat/cron (moved to own tab)
-// ═══════════════════════════════════════════════════
 function BloatPanel({ settings, onChange }) {
     const front = [
         ['emojis', 'Disable Emojis', 'Stops loading WordPress\'s emoji script. Emojis still show.'],
@@ -1950,7 +2377,15 @@ function CloudflarePanel({ settings, onChange }) {
         setMsg('Purging…');
         api.post('/cloudflare/purge').then((r) => { setMsg(r?.message || 'Done'); setMsgColor(r?.success ? 'var(--eop-success)' : 'var(--eop-danger)'); });
     };
-    return (React.createElement(CardPage, { id: "purge-cdn" }, React.createElement(MasterCard, { name: "easyopt_cf_enabled", title: "Enable Cloudflare integration", desc: "When you clear Easy Optimizer's cache, Cloudflare's copy is cleared too.", settings: settings, onChange: onChange }, React.createElement("div", { className: "easyopt-row" }, React.createElement("label", { htmlFor: "easyopt_cf_api_token" }, "API Token"), React.createElement(SecretInput, { name: "easyopt_cf_api_token", settings: settings, onChange: onChange, style: { fontFamily: 'monospace' } })), React.createElement("div", { className: "easyopt-row" }, React.createElement("label", { htmlFor: "easyopt_cf_zone_id" }, "Zone ID"), React.createElement("input", { type: "text", id: "easyopt_cf_zone_id", name: "easyopt_cf_zone_id", value: settings.easyopt_cf_zone_id || '', onChange: (e) => onChange('easyopt_cf_zone_id', e.target.value), style: { fontFamily: 'monospace' } })), React.createElement(SelectField, { name: "easyopt_cf_purge_strategy", label: "Purge Strategy", settings: settings, onChange: onChange, options: [{ value: 'host', label: 'By cache tag (Enterprise only) — others purge everything' }, { value: 'everything', label: 'Purge everything (all plans)' }] }), React.createElement(CardActions, null, React.createElement("button", { type: "button", className: "button button-secondary", onClick: doTest }, "Test Connection"), React.createElement("button", { type: "button", className: "button button-secondary", onClick: doPurge }, "Purge Cloudflare Now"), msg && React.createElement("span", { style: { color: msgColor, fontSize: '13px' } }, msg)), React.createElement(Collapsible, { title: "How to get your API Token & Zone ID" }, React.createElement("div", { style: { lineHeight: '1.7', fontSize: '13px' } }, React.createElement("strong", null, "API Token"), React.createElement("ol", { style: { margin: '6px 0 14px', paddingLeft: '20px' } }, React.createElement("li", null, "Log in to your ", React.createElement("a", { href: "https://dash.cloudflare.com/profile/api-tokens", target: "_blank", rel: "noopener" }, "Cloudflare dashboard \u2192 My Profile \u2192 API Tokens")), React.createElement("li", null, "Click ", React.createElement("strong", null, "Create Token")), React.createElement("li", null, "Choose ", React.createElement("em", null, "Create Custom Token"), " and give it only the ", React.createElement("strong", null, "Zone \u2192 Cache Purge \u2192 Purge"), " permission"), React.createElement("li", null, "Set zone resources to ", React.createElement("strong", null, "Include \u2192 Specific zone \u2192 your domain")), React.createElement("li", null, "Click ", React.createElement("strong", null, "Continue to summary \u2192 Create Token")), React.createElement("li", null, "Copy the token — it's shown only once")), React.createElement("strong", null, "Zone ID"), React.createElement("ol", { style: { margin: '6px 0 0', paddingLeft: '20px' } }, React.createElement("li", null, "Go to your ", React.createElement("a", { href: "https://dash.cloudflare.com/", target: "_blank", rel: "noopener" }, "Cloudflare dashboard"), " \u2192 select your site"), React.createElement("li", null, "On the ", React.createElement("strong", null, "Overview"), " page, look in the right-hand column"), React.createElement("li", null, "Your ", React.createElement("strong", null, "Zone ID"), " is in the ", React.createElement("strong", null, "API"), " section"), React.createElement("li", null, "Click to copy it"))))), React.createElement(MasterCard, { name: "easyopt_cdn_custom", title: "Use my CDN", desc: "Load your theme, plugin and media files from a CDN you already use (BunnyCDN, KeyCDN, CloudFront or any pull zone). Not needed with Cloudflare.", settings: settings, onChange: onChange }, fluxAssets && React.createElement(DepWarning, { message: "Cloud Optimization is delivering your CSS, JS and fonts, so this is not used until that is turned off." }), React.createElement("div", { className: "easyopt-row" }, React.createElement("label", { htmlFor: "easyopt_cdn_custom_url" }, "CDN URL"), React.createElement("input", { type: "url", id: "easyopt_cdn_custom_url", name: "easyopt_cdn_custom_url", placeholder: "https://cdn.example.com", value: settings.easyopt_cdn_custom_url || '', onChange: (e) => onChange('easyopt_cdn_custom_url', e.target.value), style: { fontFamily: 'monospace' } }), React.createElement("p", { className: "description" }, "Your CSS, JavaScript, fonts, images and videos (from /wp-content/ and /wp-includes/) load from this address. Set your CDN's origin to this site's URL. Logged-in users still load files from your server.")), React.createElement(CardActions, null, React.createElement("button", { type: "button", className: "button button-secondary", disabled: cdnBusy, onClick: checkCdn }, cdnBusy ? 'Checking…' : 'Check now'), React.createElement("span", { style: { fontSize: '13px', color: !cdnH ? 'inherit' : (!cdnH.ok ? 'var(--eop-danger)' : (cdnH.cors === false ? 'var(--eop-warning, #b26200)' : 'var(--eop-success)')) } }, !cdnH
+    // (2.9.0) Easy Optimizer CDN first: the Cloud's CSS/JS/fonts delivery.
+    // Without Pro it is a locked card that opens the Pro popup.
+    const entitled = !!(CFG().cloudCss || {}).entitled;
+    const eoCdnDesc = "Your CSS, JavaScript, fonts and images load from 119 locations close to each visitor. One switch: no DNS change, no CDN account, works with Cloudflare.";
+    const eoCdnBadges = React.createElement(React.Fragment, null, React.createElement("span", { className: "eop-seg__tag eop-protag" }, "Pro"), React.createElement("span", { className: "eop-reco" }, "Recommended"));
+    const eoCdn = entitled
+        ? React.createElement(MasterCard, { name: "easyopt_cloud_assets", title: "Use Easy Optimizer CDN", badge: eoCdnBadges, desc: eoCdnDesc, settings: settings, onChange: onChange })
+        : React.createElement("section", { className: "eop-set eop-set--pro" }, React.createElement("div", { className: "eop-set__master" }, React.createElement("button", { type: "button", className: "eop-lockswitch", "aria-label": "Use Easy Optimizer CDN (Pro)", onClick: () => openPro('cdn') }, React.createElement(Icon, { id: "lock", cls: "eop-icon" })), React.createElement("div", { className: "eop-set__head" }, React.createElement("h2", { className: "eop-set__title" }, "Use Easy Optimizer CDN", eoCdnBadges), React.createElement("p", { className: "eop-set__desc" }, eoCdnDesc))), React.createElement("div", { className: "eop-set__rows eop-set__rows--under" }, React.createElement("div", { className: "eop-compare" }, React.createElement("div", { className: "eop-compare__col" }, React.createElement("div", { className: "eop-compare__hd" }, "Your own CDN"), React.createElement("ul", null, React.createElement("li", null, React.createElement(Icon, { id: "x", cls: "eop-icon" }), "Sign up, create a pull zone, paste a URL"), React.createElement("li", null, React.createElement(Icon, { id: "x", cls: "eop-icon" }), "Fonts and icons break until you fix CORS"), React.createElement("li", null, React.createElement(Icon, { id: "x", cls: "eop-icon" }), "The same big image for every screen"))), React.createElement("div", { className: "eop-compare__col eop-compare__col--pro" }, React.createElement("div", { className: "eop-compare__hd" }, "Easy Optimizer CDN"), React.createElement("ul", null, React.createElement("li", null, React.createElement(Icon, { id: "check", cls: "eop-icon" }), "One switch, nothing to set up"), React.createElement("li", null, React.createElement(Icon, { id: "check", cls: "eop-icon" }), "Fonts and icons just work"), React.createElement("li", null, React.createElement(Icon, { id: "check", cls: "eop-icon" }), "Images resized per screen, AVIF or WebP")))), React.createElement("div", { className: "eop-compare__cta" }, React.createElement("button", { type: "button", className: "eop-btn eop-btn--solid", onClick: () => openPro('cdn') }, "Turn on with a free trial"), React.createElement("span", { className: "eop-scan-note" }, "14 days free · No card · Nothing breaks when it ends"))));
+    return (React.createElement(CardPage, { id: "purge-cdn" }, eoCdn, React.createElement(MasterCard, { name: "easyopt_cf_enabled", title: "Enable Cloudflare integration", desc: "When you clear Easy Optimizer's cache, Cloudflare's copy is cleared too.", settings: settings, onChange: onChange }, React.createElement("div", { className: "easyopt-row" }, React.createElement("label", { htmlFor: "easyopt_cf_api_token" }, "API Token"), React.createElement(SecretInput, { name: "easyopt_cf_api_token", settings: settings, onChange: onChange, style: { fontFamily: 'monospace' } })), React.createElement("div", { className: "easyopt-row" }, React.createElement("label", { htmlFor: "easyopt_cf_zone_id" }, "Zone ID"), React.createElement("input", { type: "text", id: "easyopt_cf_zone_id", name: "easyopt_cf_zone_id", value: settings.easyopt_cf_zone_id || '', onChange: (e) => onChange('easyopt_cf_zone_id', e.target.value), style: { fontFamily: 'monospace' } })), React.createElement(SelectField, { name: "easyopt_cf_purge_strategy", label: "Purge Strategy", settings: settings, onChange: onChange, options: [{ value: 'host', label: 'By cache tag (Enterprise only) — others purge everything' }, { value: 'everything', label: 'Purge everything (all plans)' }] }), React.createElement(CardActions, null, React.createElement("button", { type: "button", className: "button button-secondary", onClick: doTest }, "Test Connection"), React.createElement("button", { type: "button", className: "button button-secondary", onClick: doPurge }, "Purge Cloudflare Now"), msg && React.createElement("span", { style: { color: msgColor, fontSize: '13px' } }, msg)), React.createElement(Collapsible, { title: "How to get your API Token & Zone ID" }, React.createElement("div", { style: { lineHeight: '1.7', fontSize: '13px' } }, React.createElement("strong", null, "API Token"), React.createElement("ol", { style: { margin: '6px 0 14px', paddingLeft: '20px' } }, React.createElement("li", null, "Log in to your ", React.createElement("a", { href: "https://dash.cloudflare.com/profile/api-tokens", target: "_blank", rel: "noopener" }, "Cloudflare dashboard \u2192 My Profile \u2192 API Tokens")), React.createElement("li", null, "Click ", React.createElement("strong", null, "Create Token")), React.createElement("li", null, "Choose ", React.createElement("em", null, "Create Custom Token"), " and give it only the ", React.createElement("strong", null, "Zone \u2192 Cache Purge \u2192 Purge"), " permission"), React.createElement("li", null, "Set zone resources to ", React.createElement("strong", null, "Include \u2192 Specific zone \u2192 your domain")), React.createElement("li", null, "Click ", React.createElement("strong", null, "Continue to summary \u2192 Create Token")), React.createElement("li", null, "Copy the token — it's shown only once")), React.createElement("strong", null, "Zone ID"), React.createElement("ol", { style: { margin: '6px 0 0', paddingLeft: '20px' } }, React.createElement("li", null, "Go to your ", React.createElement("a", { href: "https://dash.cloudflare.com/", target: "_blank", rel: "noopener" }, "Cloudflare dashboard"), " \u2192 select your site"), React.createElement("li", null, "On the ", React.createElement("strong", null, "Overview"), " page, look in the right-hand column"), React.createElement("li", null, "Your ", React.createElement("strong", null, "Zone ID"), " is in the ", React.createElement("strong", null, "API"), " section"), React.createElement("li", null, "Click to copy it"))))), React.createElement(MasterCard, { name: "easyopt_cdn_custom", title: "Use my CDN", desc: "Load your theme, plugin and media files from a CDN you already use (BunnyCDN, KeyCDN, CloudFront or any pull zone). Not needed with Cloudflare.", settings: settings, onChange: onChange }, fluxAssets && React.createElement(DepWarning, { message: "Easy Optimizer Pro is delivering your CSS, JS and fonts, so this is not used until that is turned off." }), React.createElement("div", { className: "easyopt-row" }, React.createElement("label", { htmlFor: "easyopt_cdn_custom_url" }, "CDN URL"), React.createElement("input", { type: "url", id: "easyopt_cdn_custom_url", name: "easyopt_cdn_custom_url", placeholder: "https://cdn.example.com", value: settings.easyopt_cdn_custom_url || '', onChange: (e) => onChange('easyopt_cdn_custom_url', e.target.value), style: { fontFamily: 'monospace' } }), React.createElement("p", { className: "description" }, "Your CSS, JavaScript, fonts, images and videos (from /wp-content/ and /wp-includes/) load from this address. Set your CDN's origin to this site's URL. Logged-in users still load files from your server.")), React.createElement(CardActions, null, React.createElement("button", { type: "button", className: "button button-secondary", disabled: cdnBusy, onClick: checkCdn }, cdnBusy ? 'Checking…' : 'Check now'), React.createElement("span", { style: { fontSize: '13px', color: !cdnH ? 'inherit' : (!cdnH.ok ? 'var(--eop-danger)' : (cdnH.cors === false ? 'var(--eop-warning, #b26200)' : 'var(--eop-success)')) } }, !cdnH
         ? 'Not checked yet. Saving the address checks it.'
         : !cdnH.ok
             ? 'Not reachable (' + (cdnH.error || 'no answer') + '). Files load from your server until it answers; checked every 15 minutes.'
@@ -2077,11 +2512,11 @@ function DbCleanupSubPanel({ settings, onChange }) {
         }
         setRestoring('');
     };
-    const taskHelp = { post_revisions: 'Every revision; current versions stay.', auto_drafts: 'Empty drafts WordPress made itself.', trashed_posts: 'All Trash items, incl. products.', spam_comments: 'Spam comments.', trashed_comments: 'Trashed comments.', expired_transients: 'Expired temporary data.', all_transients: 'All temporary data, even unexpired.', optimize_tables: 'Frees space; skips tables over 100 MB.' };
+    const taskHelp = { post_revisions: 'Old saved versions of posts. The current version stays.', auto_drafts: 'Blank drafts WordPress creates on its own.', trashed_posts: 'Everything in the Trash, including products.', spam_comments: 'Comments marked as spam.', trashed_comments: 'Comments in the Trash.', expired_transients: 'Leftover temporary data that has already expired.', all_transients: 'All temporary data, even unexpired. Plugins rebuild what they need.', optimize_tables: 'Reclaims free space. Tables over 100 MB are skipped.' };
     return (React.createElement("div", { style: { display: "block" }, className: "eop-panel", id: "eop-panel-database" }, React.createElement("div", { className: "easyopt-field-row" }, Object.entries(tasks).map(([key, label]) => {
         const opt = `easyopt_db_${key}`;
         const cnt = counts ? counts[key] : null;
-        return (React.createElement("div", { key: key, className: "easyopt-db-row", style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 0', borderBottom: '1px solid var(--eop-border-soft)' } }, React.createElement("div", { style: { flex: 1, minWidth: 0 } }, React.createElement("label", { style: { display: 'block', fontWeight: 500 } }, React.createElement("input", { type: "checkbox", name: opt, value: "1", checked: Number(settings[opt]) === 1, onChange: () => onChange(opt, Number(settings[opt]) === 1 ? '0' : '1') }), " ", label), React.createElement("p", { className: "description", style: { margin: '4px 0 0 24px', fontSize: '12.5px' } }, taskHelp[key] || '')), cnt != null && key !== 'optimize_tables' && React.createElement("span", { className: "easyopt-db-count", style: { marginLeft: '14px', fontSize: '13px', background: 'var(--eop-bg-tab)', padding: '2px 10px', borderRadius: '999px', color: 'var(--eop-text-muted)' } }, nf(cnt), " items"), cnt == null && countsLoading && key !== 'optimize_tables' && React.createElement("span", { style: { marginLeft: '14px', fontSize: '12px', color: 'var(--eop-text-muted)' } }, "…")));
+        return (React.createElement("div", { key: key, className: "easyopt-db-row", style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '10px 0', borderBottom: '1px solid var(--eop-border-soft)' } }, React.createElement("div", { style: { flex: 1, minWidth: 0 } }, React.createElement("label", { style: { display: 'block', fontWeight: 500 } }, React.createElement("input", { type: "checkbox", name: opt, value: "1", checked: Number(settings[opt]) === 1, onChange: () => onChange(opt, Number(settings[opt]) === 1 ? '0' : '1') }), " ", label), React.createElement("p", { className: "description", style: { margin: '4px 0 0 24px', fontSize: '12.5px' } }, taskHelp[key] || '')), cnt != null && key !== 'optimize_tables' && React.createElement("span", { className: "easyopt-db-count", style: { marginLeft: '14px', fontSize: '13px', background: 'var(--eop-bg-tab)', padding: '2px 10px', borderRadius: '999px', color: 'var(--eop-text-muted)' } }, nf(cnt), Number(cnt) === 1 ? " item" : " items"), cnt == null && countsLoading && key !== 'optimize_tables' && React.createElement("span", { style: { marginLeft: '14px', fontSize: '12px', color: 'var(--eop-text-muted)' } }, "…")));
     })), React.createElement("div", { className: "easyopt-field-row", style: { marginTop: '18px' } }, React.createElement("button", { type: "button", className: "button button-secondary", disabled: cleaning, onClick: runCleanup }, cleaning ? 'Running…' : 'Run Cleanup Now'), React.createElement("span", { style: { marginLeft: '12px', fontSize: '13px' } }, cleanMsg)), React.createElement("p", { className: "description", style: { margin: '6px 0 0' } }, "Deleted for good unless Snapshots are on."), React.createElement("h3", { style: { marginTop: '28px' } }, "Scheduled Cleanup"), React.createElement(Check, { name: "easyopt_db_cron_enabled", label: "Schedule automatic cleanup", settings: settings, onChange: onChange }), React.createElement("div", { className: "easyopt-cron-fields", style: Number(settings.easyopt_db_cron_enabled) !== 1 ? { display: 'none' } : {} }, React.createElement(SelectField, { name: "easyopt_db_schedule", label: "Frequency", settings: settings, onChange: onChange, options: [{ value: 'daily', label: 'Daily' }, { value: 'weekly', label: 'Weekly' }, { value: 'monthly', label: 'Monthly' }] })), React.createElement("h3", { style: { marginTop: '28px' } }, "Snapshots"), React.createElement(Check, { name: "easyopt_db_snapshot_enabled", label: "Save a restorable snapshot before cleanup", settings: settings, onChange: onChange }), React.createElement("div", { className: "easyopt-snapshot-fields", style: Number(settings.easyopt_db_snapshot_enabled) !== 1 ? { display: 'none' } : {} }, React.createElement("div", { className: "easyopt-row" }, React.createElement("label", null, "Keep snapshots for (days)"), React.createElement("input", { type: "number", name: "easyopt_db_snapshot_retention_days", value: settings.easyopt_db_snapshot_retention_days ?? 14, onChange: (e) => onChange('easyopt_db_snapshot_retention_days', e.target.value), min: "1", max: "90", style: { width: '80px' } }))), React.createElement("div", { id: "easyopt_db_snapshots_list", style: { marginTop: '14px' } }, snapshots.length === 0 ? React.createElement("p", null, "No snapshots yet.") : React.createElement(React.Fragment, null, React.createElement("p", { className: "description" }, "Snapshots kept for ", React.createElement("strong", null, retention, " days"), "."), React.createElement("table", { className: "widefat striped" }, React.createElement("thead", null, React.createElement("tr", null, React.createElement("th", null, "When"), React.createElement("th", null, "Task"), React.createElement("th", null, "Rows"), React.createElement("th", null, "Size"), React.createElement("th", null))), React.createElement("tbody", null, snapshots.map((s, i) => React.createElement("tr", { key: s.basename || i }, React.createElement("td", null, s.started_at ? new Date(s.started_at * 1000).toLocaleString() : '—'), React.createElement("td", null, React.createElement("code", null, s.task || '')), React.createElement("td", null, nf(s.row_count), " rows"), React.createElement("td", null, s.size_bytes > 1024 * 1024 ? (s.size_bytes / 1024 / 1024).toFixed(1) + ' MB' : Math.round(s.size_bytes / 1024) + ' KB'), React.createElement("td", null, React.createElement("button", { type: "button", className: "button", disabled: !!restoring, onClick: () => setConfirmRestore(s.basename) }, restoring === s.basename ? 'Restoring…' : 'Restore'), " ", React.createElement("button", { type: "button", className: "button eop-snap-delete", onClick: () => deleteSnap(s.basename) }, "Delete"))))))), restoreMsg && React.createElement("p", { style: { marginTop: '10px', fontSize: '13px', color: restoreMsg.startsWith('✓') ? '#00a32a' : restoreMsg.includes('fail') || restoreMsg.includes('error') ? '#d63638' : '#666' } }, restoreMsg)), React.createElement(ConfirmModal, { open: !!confirmRestore, title: "Restore Snapshot", message: "Restore this snapshot? Items already on your site are skipped, not overwritten.", confirmLabel: "Restore", onConfirm: () => restoreSnap(confirmRestore), onCancel: () => setConfirmRestore('') })));
 }
 // ═══════════════════════════════════════════════════
@@ -2324,7 +2759,7 @@ function UrlInspectorPanel({ settings, saveOne, showToast: toast }) {
     return React.createElement("div", { style: { display: 'block' }, className: "eop-panel", id: "eop-panel-inspector" }, React.createElement("h2", { className: "eop-section-h" }, "URL Inspector"), React.createElement("p", { className: "description", style: { marginBottom: '14px' } }, "See what Easy Optimizer does to one page: whether it's cached, its Used CSS, its LCP image, which features skip it — and test it for JavaScript errors."), React.createElement("div", { style: { display: 'flex', gap: '8px', maxWidth: '640px' } }, React.createElement("input", { type: "url", placeholder: home, value: url, onChange: (e) => setUrl(e.target.value), onKeyDown: (e) => { if (e.key === 'Enter')
             inspect(); }, style: { flex: 1 } }), React.createElement("button", { type: "button", className: "button button-primary", disabled: busy, onClick: () => inspect() }, busy ? 'Inspecting…' : 'Inspect')), err && React.createElement("p", { style: { color: 'var(--eop-danger)', marginTop: '10px' } }, err), data && React.createElement("div", { className: "eop-card", style: { marginTop: '16px' } }, cacheRow, React.createElement(InspectorRow, { label: "Preload", tone: p.status === 'cached' ? 'ok' : (p.status === 'failed' || p.status === 'uncacheable' ? 'warn' : '') }, Number(p.enabled) !== 1 ? 'Off.'
         : p.status ? (PRELOAD_STATUS[p.status] || p.status) + (p.code ? ' (HTTP ' + p.code + ')' : '') + (p.note ? ' — ' + p.note : '') + (p.updated ? ' · ' + p.updated + ' UTC' : '')
-            : 'Not in the preload list yet.'), React.createElement(InspectorRow, { label: "Remove Unused CSS", tone: Number(u.enabled) === 1 && u.files && u.files.desktop && u.files.desktop.exists ? 'ok' : '' }, Number(u.enabled) !== 1 ? 'Off.'
+            : 'Not in the preload list yet.'), React.createElement(InspectorRow, { label: "Optimize CSS Delivery", tone: Number(u.enabled) === 1 && u.files && u.files.desktop && u.files.desktop.exists ? 'ok' : '' }, Number(u.enabled) !== 1 ? 'Off.'
         : !u.context ? 'Archive pages share a Used CSS file per type; it is chosen when the page renders.'
             : React.createElement(React.Fragment, null, "Context ", React.createElement("code", null, u.context), ". ", Object.keys(u.files || {}).map((k) => {
                 const f = u.files[k];
@@ -2503,13 +2938,9 @@ function SettingsPanel({ settings, onChange, showToast: toast }) {
         'easyopt_cf_api_token',
         'easyopt_oc_password',
         'easyopt_oc_username',
-        'easyopt_fluxcdn_api_key',
-        'easyopt_fluxcdn_license_key',
-        'easyopt_fluxcdn_activation_id',
         'easyopt_psi_api_key',
         'easyopt_cloud_key',
         'easyopt_cloud_salt',
-        'easyopt_cloud_token',
         'easyopt_cloud_license_key',
     ];
     const exportSettings = () => {
@@ -2571,7 +3002,7 @@ function SettingsPanel({ settings, onChange, showToast: toast }) {
         // Reset input so re-importing the same file works
         e.target.value = '';
     };
-    return (React.createElement(CardPage, { id: "settings" }, React.createElement(Card, { title: "Import / Export Settings", desc: "Transfer your Easy Optimizer configuration between sites or create a backup before making changes." }, React.createElement(CardActions, null, React.createElement("button", { type: "button", className: "button button-secondary", onClick: exportSettings }, React.createElement(Icon, { id: "download", cls: "eop-icon eop-icon--sm" }), " Export Settings"), React.createElement("button", { type: "button", className: "button button-secondary", onClick: () => fileRef.current?.click() }, React.createElement(Icon, { id: "upload", cls: "eop-icon eop-icon--sm" }), " Import Settings"), React.createElement("input", { ref: fileRef, type: "file", accept: ".json", style: { display: 'none' }, onChange: importSettings }), importMsg && React.createElement("span", { style: { fontSize: '13px', color: importMsg.includes('fail') || importMsg.includes('Invalid') ? 'var(--eop-danger)' : 'var(--eop-text-muted)' } }, importMsg)), React.createElement("p", { className: "description" }, "Importing will overwrite all current settings and reload the page.")), React.createElement(Card, { title: "Google PageSpeed", desc: "The Dashboard's speed test compares your site's Google PageSpeed score with and without Easy Optimizer's improvements." }, React.createElement("div", { className: "easyopt-row" }, React.createElement("label", { htmlFor: "easyopt_psi_api_key" }, "Google API key ", React.createElement("span", { style: { fontWeight: 400, color: 'var(--eop-text-soft, #6b7280)' } }, "(optional)")), React.createElement(SecretInput, { name: "easyopt_psi_api_key", type: "text", settings: settings, onChange: onChange, placeholder: "Paste your key here for unlimited tests" }), React.createElement("p", { className: "description" }, "You get 3 free speed tests a day with no setup. For unlimited tests, get a free Google key: at console.cloud.google.com, create a project, enable “PageSpeed Insights API”, create an API key and paste it above. About 2 minutes."))), React.createElement(Card, { title: "Debug Logging", desc: "Controls what Easy Optimizer records to its Debug Log (open it from the button in the top bar). Logging only happens on rare events, so it has no measurable performance cost." }, React.createElement(Check, { name: "easyopt_log_errors", label: "Log Errors", bold: true, settings: settings, onChange: onChange, desc: "Records failures such as cache-write failures, background-task failures, and .htaccess write failures. Recommended — leave enabled." }), React.createElement(Check, { name: "easyopt_log_warnings", label: "Log Warnings", bold: true, settings: settings, onChange: onChange, desc: "Records early warnings, like too many cache purges, a stuck preload queue, or .htaccess mode not confirmed. Useful when cache or preload acts up." }), React.createElement("div", { style: { marginTop: '18px', padding: '12px 14px', background: 'var(--eop-bg-alt)', border: '1px solid var(--eop-border-soft)', borderRadius: 'var(--eop-radius-sm)' } }, React.createElement("strong", { style: { display: 'block', marginBottom: '6px' } }, "URL debug switches"), React.createElement("p", { className: "description", style: { margin: '0 0 8px' } }, "Add one of these to the end of any page URL to turn off one feature for that single visit — your settings don't change. Handy for finding which feature causes a problem. That visit never uses or fills the page cache, so you always see a fresh page."), React.createElement("ul", { style: { margin: '0', paddingLeft: '18px', fontSize: '13px', lineHeight: 1.7 } }, React.createElement("li", null, React.createElement("code", null, "?nooptimize"), " — disable ", React.createElement("em", null, "all"), " optimizations for this visit"), React.createElement("li", null, React.createElement("code", null, "?nocache"), " — skip the page cache for this visit"), React.createElement("li", null, React.createElement("code", null, "?nodelayjs"), " — don't delay/defer JavaScript for this visit"), React.createElement("li", null, React.createElement("code", null, "?norucss"), " — don't apply Remove Unused CSS for this visit")), React.createElement("p", { className: "description", style: { margin: '8px 0 0', fontSize: '12px' } }, "Example: ", React.createElement("code", null, "https://example.com/?nodelayjs"), " (use ", React.createElement("code", null, "&"), " instead of ", React.createElement("code", null, "?"), " if the URL already has a query string, e.g. ", React.createElement("code", null, "?ver=2&nooptimize"), ")."))), React.createElement(Card, { title: "Uninstall Behavior" }, React.createElement(Check, { name: "easyopt_delete_on_uninstall", label: "Delete plugin data on uninstall", bold: true, settings: settings, onChange: onChange, desc: "When on, deleting Easy Optimizer also removes its settings, its own database tables, cache files and its advanced-cache.php file. Your posts, products and orders aren't touched. Leave off if you may reinstall." })), React.createElement(MasterCard, { name: "easyopt_help_improve", title: "Help improve Easy Optimizer", desc: "Share your site URL, WordPress, PHP and plugin versions, host and enabled features. No customer or order data. Saves instantly — no need to press Save.", on: tracking, onToggle: toggleTracking })));
+    return (React.createElement(CardPage, { id: "settings" }, React.createElement(Card, { title: "Import / Export Settings", desc: "Transfer your Easy Optimizer configuration between sites or create a backup before making changes." }, React.createElement(CardActions, null, React.createElement("button", { type: "button", className: "button button-secondary", onClick: exportSettings }, React.createElement(Icon, { id: "download", cls: "eop-icon eop-icon--sm" }), " Export Settings"), React.createElement("button", { type: "button", className: "button button-secondary", onClick: () => fileRef.current?.click() }, React.createElement(Icon, { id: "upload", cls: "eop-icon eop-icon--sm" }), " Import Settings"), React.createElement("input", { ref: fileRef, type: "file", accept: ".json", style: { display: 'none' }, onChange: importSettings }), importMsg && React.createElement("span", { style: { fontSize: '13px', color: importMsg.includes('fail') || importMsg.includes('Invalid') ? 'var(--eop-danger)' : 'var(--eop-text-muted)' } }, importMsg)), React.createElement("p", { className: "description" }, "Importing will overwrite all current settings and reload the page.")), React.createElement(Card, { title: "Google PageSpeed", desc: "The Dashboard's speed test compares your site's Google PageSpeed score with and without Easy Optimizer's improvements." }, React.createElement("div", { className: "easyopt-row" }, React.createElement("label", { htmlFor: "easyopt_psi_api_key" }, "Google API key ", React.createElement("span", { style: { fontWeight: 400, color: 'var(--eop-text-soft, #6b7280)' } }, "(optional)")), React.createElement(SecretInput, { name: "easyopt_psi_api_key", type: "text", settings: settings, onChange: onChange, placeholder: "Paste your key here for unlimited tests" }), React.createElement("p", { className: "description" }, "You get 3 free speed tests a day with no setup. For unlimited tests, get a free Google key: at console.cloud.google.com, create a project, enable “PageSpeed Insights API”, create an API key and paste it above. About 2 minutes."))), React.createElement(Card, { title: "Debug Logging", desc: "Controls what Easy Optimizer records to its Debug Log (open it from the button in the top bar). Logging only happens on rare events, so it has no measurable performance cost." }, React.createElement(Check, { name: "easyopt_log_errors", label: "Log Errors", bold: true, settings: settings, onChange: onChange, desc: "Records failures such as cache-write failures, background-task failures, and .htaccess write failures. Recommended — leave enabled." }), React.createElement(Check, { name: "easyopt_log_warnings", label: "Log Warnings", bold: true, settings: settings, onChange: onChange, desc: "Records early warnings, like too many cache purges, a stuck preload queue, or .htaccess mode not confirmed. Useful when cache or preload acts up." }), React.createElement("div", { style: { marginTop: '18px', padding: '12px 14px', background: 'var(--eop-bg-alt)', border: '1px solid var(--eop-border-soft)', borderRadius: 'var(--eop-radius-sm)' } }, React.createElement("strong", { style: { display: 'block', marginBottom: '6px' } }, "URL debug switches"), React.createElement("p", { className: "description", style: { margin: '0 0 8px' } }, "Add one of these to the end of any page URL to turn off one feature for that single visit — your settings don't change. Handy for finding which feature causes a problem. That visit never uses or fills the page cache, so you always see a fresh page."), React.createElement("ul", { style: { margin: '0', paddingLeft: '18px', fontSize: '13px', lineHeight: 1.7 } }, React.createElement("li", null, React.createElement("code", null, "?nooptimize"), " — disable ", React.createElement("em", null, "all"), " optimizations for this visit"), React.createElement("li", null, React.createElement("code", null, "?nocache"), " — skip the page cache for this visit"), React.createElement("li", null, React.createElement("code", null, "?nodelayjs"), " — don't delay/defer JavaScript for this visit"), React.createElement("li", null, React.createElement("code", null, "?norucss"), " — don't apply Optimize CSS Delivery for this visit")), React.createElement("p", { className: "description", style: { margin: '8px 0 0', fontSize: '12px' } }, "Example: ", React.createElement("code", null, "https://example.com/?nodelayjs"), " (use ", React.createElement("code", null, "&"), " instead of ", React.createElement("code", null, "?"), " if the URL already has a query string, e.g. ", React.createElement("code", null, "?ver=2&nooptimize"), ")."))), React.createElement(Card, { title: "Uninstall Behavior" }, React.createElement(Check, { name: "easyopt_delete_on_uninstall", label: "Delete plugin data on uninstall", bold: true, settings: settings, onChange: onChange, desc: "When on, deleting Easy Optimizer also removes its settings, its own database tables, cache files and its advanced-cache.php file. Your posts, products and orders aren't touched. Leave off if you may reinstall." })), React.createElement(MasterCard, { name: "easyopt_help_improve", title: "Help improve Easy Optimizer", desc: "Share your site URL, WordPress, PHP and plugin versions, host and enabled features. No customer or order data. Saves instantly — no need to press Save.", on: tracking, onToggle: toggleTracking })));
 }
 // ═══════════════════════════════════════════════════
 //  DEBUG LOG DRAWER (2.1.1)
@@ -2649,7 +3080,7 @@ const EOP_DEBUG_SWITCHES = [
     },
     {
         key: 'norucss',
-        label: 'Remove Unused CSS',
+        label: 'Optimize CSS Delivery',
         note: 'The most common cause of missing styles and layout shifts',
         opt: 'easyopt_unused_css',
         tab: 'cssjs',
@@ -3064,7 +3495,10 @@ function App() {
     const init = CFG();
     // Which section is open, and the tab last used in each section.
     const [nav, setNav] = useState(() => {
-        const [t, sub] = resolveRoute(localStorage.getItem('easyopt_tab') || 'dashboard');
+        // (2.9.0) ?eo_tab=speed&eo_sub=visitors opens a page directly (the
+        // posts list's Speed column and the Speed Report mails link here).
+        const q = new URLSearchParams(window.location.search);
+        const [t, sub] = q.get('eo_tab') ? resolveRoute(q.get('eo_tab'), q.get('eo_sub') || undefined) : resolveRoute(localStorage.getItem('easyopt_tab') || 'dashboard');
         let subs = {};
         try {
             subs = JSON.parse(localStorage.getItem('easyopt_subs')) || {};
@@ -3150,6 +3584,23 @@ function App() {
             }
         });
     }, []);
+    // (2.9.0) Several keys in ONE request: parallel saveOne calls each
+    // read-modify-write the whole settings row and can undo each other.
+    const saveMany = useCallback((changes) => {
+        setSettings((p) => ({ ...p, ...changes }));
+        return api.post('/settings', { changes: changes }).then((r) => {
+            adoptSecrets(r);
+            if (r?.settings) {
+                setBaseline((b) => {
+                    const n = { ...b };
+                    for (const k of Object.keys(changes))
+                        n[k] = r.settings[k];
+                    return n;
+                });
+            }
+            return r;
+        });
+    }, []);
     const [psiData, setPsiData] = useState(null);
     const psiPollRef = useRef(null);
     // Loopback-blocked fallback (2.5.5): when the job has been 'running' for
@@ -3206,7 +3657,8 @@ function App() {
         window.addEventListener('easyopt-cloud-changed', fetchCloud);
         return () => window.removeEventListener('easyopt-cloud-changed', fetchCloud);
     }, []);
-    const cloudOn = cloud ? (!!cloud.connected && Number((cloud.usage && cloud.usage.active) || 0) !== 0) : null;
+    // (2.9.0) 'try' for sites that never connected (no trial waiting either).
+    const cloudOn = cloud ? (!cloud.connected && !cloud.trial_pending ? 'try' : (!!cloud.connected && Number((cloud.usage && cloud.usage.active) || 0) !== 0)) : null;
     const save = useCallback(() => {
         const keys = Object.keys(dirty);
         if (!keys.length)
@@ -3252,7 +3704,7 @@ function App() {
             color: '#fff', fontSize: '10px', fontWeight: 700,
             borderRadius: '8px', padding: '1px 5px', lineHeight: '14px',
             minWidth: '16px', textAlign: 'center'
-        } }, logCounts.total)))), React.createElement("div", { className: "eop-content" }, tab !== 'flux' && React.createElement(ServiceBar, { switchTab: switchTab, d: cloud }), React.createElement(section ? "div" : Fragment, section ? { className: "eop-page" } : null, section && React.createElement("header", { className: "eop-page-header" }, React.createElement("h1", { className: "eop-page-title" }, section.title), React.createElement("p", { className: "eop-page-desc" }, section.desc)), sub && React.createElement(SubTabNav, { tabs: section.tabs, active: sub.key, page: true, onChange: (k) => switchTab(tab, k) }), sub && sub.desc && React.createElement("p", { className: "eop-tab-desc" }, sub.desc), page === 'dashboard' && React.createElement(DashboardPanel, { settings: settings, stats: init.stats, modules: (init.modules || []).map((m) => ({ ...m, enabled: Number(settings[m.opt]) === 1 })), switchTab: switchTab, latestStats: latestStats, showToast: showToast, psiData: psiData, refreshPsi: refreshPsi }), page === 'cache/page-cache' && React.createElement(CachePanel, { settings: settings, onChange: onChange }), page === 'cache/warmup' && React.createElement(WarmupPanel, { settings: settings, onChange: onChange, switchTab: switchTab }), page === 'cache/rules' && React.createElement(CacheRulesPanel, { settings: settings, onChange: onChange, switchTab: switchTab }), page === 'cdn' && React.createElement(CloudflarePanel, { settings: settings, onChange: onChange }), page === 'cssjs/js' && React.createElement(JsSubPanel, { settings: settings, onChange: onChange, switchTab: switchTab }), page === 'cssjs/css' && React.createElement(CssSubPanel, { settings: settings, onChange: onChange }), page === 'media/images' && React.createElement(SmartImagesPanel, { settings: settings, onChange: onChange, applyServerSettings: applyServerSettings }), page === 'media/lazy' && React.createElement(LazySubPanel, { settings: settings, onChange: onChange }), page === 'media/fonts' && React.createElement(FontsPanel, { settings: settings, onChange: onChange, switchTab: switchTab }), page === 'media/priority' && React.createElement(LcpSubPanel, { settings: settings, onChange: onChange }), page === 'cssjs/prefetch' && React.createElement(PrefetchSubPanel, { settings: settings, onChange: onChange }), page === 'server/database' && React.createElement(DbCleanupSubPanel, { settings: settings, onChange: onChange }), page === 'server/autoload' && React.createElement(DbAutoloadSubPanel, { settings: settings, onChange: onChange }), page === 'server/objectcache' && React.createElement(ObjectCachePanel, { settings: settings, onChange: onChange, showToast: showToast }), page === 'server/heartbeat' && React.createElement(HeartbeatCronPanel, { settings: settings, onChange: onChange }), page === 'server/cleanup' && React.createElement(BloatPanel, { settings: settings, onChange: onChange }), page === 'diagnostics/inspector' && React.createElement(UrlInspectorPanel, { settings: settings, saveOne: saveOne, showToast: showToast }), page === 'diagnostics/analyzer' && React.createElement(BackendPanel, { settings: settings, onChange: onChange, saveOne: saveOne, showToast: showToast }), page === 'lighthouse' && React.createElement(AccessibilityPanel, { settings: settings, onChange: onChange }), page === 'flux' && React.createElement(FluxPressPanel, { settings: settings, onChange: onChange, switchTab: switchTab, showToast: showToast, applyServerSettings: applyServerSettings }), page === 'settings' && React.createElement(SettingsPanel, { settings: settings, onChange: onChange, showToast: showToast }))))), logOpen && React.createElement(DebugLogDrawer, { entries: logEntries, counts: logCounts, loading: logLoading, onClose: () => setLogOpen(false), onClear: clearLog, onRefresh: fetchLog }), debugOpen && React.createElement(DebugIssuesDrawer, { settings: settings, onClose: () => setDebugOpen(false), switchTab: switchTab }), React.createElement(SaveBar, { dirty: dirty, onSave: save, onDiscard: discard, saving: saving }), React.createElement(Toast, { text: toast.text, kind: toast.kind })));
+        } }, logCounts.total)))), React.createElement("div", { className: "eop-content" }, tab !== 'flux' && React.createElement(ServiceBar, { switchTab: switchTab, d: cloud }), React.createElement(section ? "div" : Fragment, section ? { className: "eop-page" } : null, section && React.createElement("header", { className: "eop-page-header" }, React.createElement("h1", { className: "eop-page-title" }, section.title), React.createElement("p", { className: "eop-page-desc" }, section.desc)), sub && React.createElement(SubTabNav, { tabs: section.tabs, active: sub.key, page: true, onChange: (k) => switchTab(tab, k) }), sub && sub.desc && React.createElement("p", { className: "eop-tab-desc" }, sub.desc), tab === 'speed' && React.createElement(SpeedReportPanel, { sub: sub ? sub.key : 'scores', switchTab: switchTab, showToast: showToast, settings: settings }), page === 'dashboard' && React.createElement(DashboardPanel, { cloud: cloud, settings: settings, saveMany: saveMany, stats: init.stats, modules: (init.modules || []).map((m) => ({ ...m, enabled: Number(settings[m.opt]) === 1 })), switchTab: switchTab, latestStats: latestStats, showToast: showToast, psiData: psiData, refreshPsi: refreshPsi }), page === 'cache/page-cache' && React.createElement(CachePanel, { settings: settings, onChange: onChange }), page === 'cache/warmup' && React.createElement(WarmupPanel, { settings: settings, onChange: onChange, switchTab: switchTab }), page === 'cache/rules' && React.createElement(CacheRulesPanel, { settings: settings, onChange: onChange, switchTab: switchTab }), page === 'cdn' && React.createElement(CloudflarePanel, { settings: settings, onChange: onChange }), page === 'cssjs/js' && React.createElement(JsSubPanel, { settings: settings, onChange: onChange, switchTab: switchTab }), page === 'cssjs/css' && React.createElement(CssSubPanel, { settings: settings, onChange: onChange }), page === 'media/images' && React.createElement(SmartImagesPanel, { settings: settings, onChange: onChange, applyServerSettings: applyServerSettings }), page === 'media/lazy' && React.createElement(LazySubPanel, { settings: settings, onChange: onChange }), page === 'media/fonts' && React.createElement(FontsPanel, { settings: settings, onChange: onChange, switchTab: switchTab }), page === 'media/priority' && React.createElement(LcpSubPanel, { settings: settings, onChange: onChange }), page === 'cssjs/prefetch' && React.createElement(PrefetchSubPanel, { settings: settings, onChange: onChange }), page === 'server/database' && React.createElement(DbCleanupSubPanel, { settings: settings, onChange: onChange }), page === 'server/autoload' && React.createElement(DbAutoloadSubPanel, { settings: settings, onChange: onChange }), page === 'server/objectcache' && React.createElement(ObjectCachePanel, { settings: settings, onChange: onChange, showToast: showToast }), page === 'server/heartbeat' && React.createElement(HeartbeatCronPanel, { settings: settings, onChange: onChange }), page === 'server/cleanup' && React.createElement(BloatPanel, { settings: settings, onChange: onChange }), page === 'diagnostics/inspector' && React.createElement(UrlInspectorPanel, { settings: settings, saveOne: saveOne, showToast: showToast }), page === 'diagnostics/analyzer' && React.createElement(BackendPanel, { settings: settings, onChange: onChange, saveOne: saveOne, showToast: showToast }), page === 'lighthouse' && React.createElement(AccessibilityPanel, { settings: settings, onChange: onChange }), page === 'flux' && React.createElement(FluxPressPanel, { settings: settings, onChange: onChange, switchTab: switchTab, showToast: showToast, applyServerSettings: applyServerSettings, psiData: psiData }), page === 'settings' && React.createElement(SettingsPanel, { settings: settings, onChange: onChange, showToast: showToast }))))), logOpen && React.createElement(DebugLogDrawer, { entries: logEntries, counts: logCounts, loading: logLoading, onClose: () => setLogOpen(false), onClear: clearLog, onRefresh: fetchLog }), debugOpen && React.createElement(DebugIssuesDrawer, { settings: settings, onClose: () => setDebugOpen(false), switchTab: switchTab }), React.createElement(SaveBar, { dirty: dirty, onSave: save, onDiscard: discard, saving: saving }), React.createElement(Toast, { text: toast.text, kind: toast.kind }), React.createElement(ProPopup, { cloud: cloud, switchTab: switchTab })));
 }
 // ── MOUNT ──
 const container = document.getElementById('easyopt-app');

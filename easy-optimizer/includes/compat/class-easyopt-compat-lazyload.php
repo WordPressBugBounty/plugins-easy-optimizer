@@ -93,18 +93,18 @@ class EasyOpt_Compat_LazyLoad {
         }
 
         // ── Smush lazy load ──
-        // (2.6.5) 'wp-smush-lazy_load' is not where Smush keeps this. Verified
-        // against Smush 4.3.2: Settings::$settings_option_id is
-        // 'wp-smush-settings', read with get_site_option(), and lazy_load is a
-        // key inside it. The old read returned nothing on every current
-        // install, so Smush's lazy load was never actually detected here.
-        // The legacy name is still checked for much older versions.
+        // (2.6.5) Verified against Smush 4.3.2: Settings::$settings_option_id
+        // is 'wp-smush-settings', read with get_site_option(), and lazy_load
+        // is the switch inside it (Settings::is_lazyload_active()).
+        // (2.9.0) 'wp-smush-lazy_load' is NOT a switch and never was: it holds
+        // the lazy-load options (formats, animation, excludes), written on
+        // first setup and on every save of Smush's Lazy Load page, switching
+        // it off included (Lazy_Load_Controller: "lazy_load goes to main
+        // settings, rest to lazy_load option"). Reading it named Smush as a
+        // lazy loader on sites with Smush's lazy load off.
         if ( class_exists( 'WP_Smush' ) || class_exists( 'Smush\\Core\\Settings' ) ) {
             $smush = get_site_option( 'wp-smush-settings', array() );
             $on    = is_array( $smush ) && ! empty( $smush['lazy_load'] );
-            if ( ! $on ) {
-                $on = ! empty( get_option( 'wp-smush-lazy_load' ) );
-            }
             if ( $on ) {
                 $conflicts[] ='Smush (lazy load)';
             }

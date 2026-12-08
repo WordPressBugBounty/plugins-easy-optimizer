@@ -3,7 +3,7 @@
  * Plugin Name: Easy Optimizer – Speed, Cache & Core Web Vitals for PageSpeed
  * Plugin URI:  https://fluxpress.io
  * Description: Page cache, lazy load, used CSS, delay JS, font optimization, image CDN, LCP preload and more — everything you need to ace Core Web Vitals, in one plugin.
- * Version:     2.8.2
+ * Version:     2.9.0
  * Author:      FluxPress
  * Author URI:  https://fluxpress.io
  * Text Domain: easy-optimizer
@@ -24,7 +24,7 @@ if ( ! defined( 'EASYOPT_PLUGIN_FILE' ) ) {
     define( 'EASYOPT_PLUGIN_FILE', __FILE__ );
 }
 if ( ! defined( 'EASYOPT_VERSION' ) ) {
-    define( 'EASYOPT_VERSION', '2.8.2' );
+    define( 'EASYOPT_VERSION', '2.9.0' );
 }
 if ( ! defined( 'EASYOPT_CSS_LOGIC_VERSION' ) ) {
     // (2.5.0 / A2) Last plugin version in which the Used-CSS strip/keep/
@@ -122,6 +122,12 @@ function easyopt_ensure_preload_secret() {
 /**
  * HMAC binding a preload request to its slot token.
  *
+ * (2.9.0, CVE-2026-137005) The plugin version is part of the signed text, so
+ * every update retires the signatures issued before it. Earlier versions
+ * could be made to send signed warm-up URLs to another host, and the key
+ * (the wp-config salts) never changes, so a signature captured that way
+ * would otherwise keep forcing full renders on this site for good.
+ *
  * @since 2.6.0
  * @param string $slot Slot token ('' for warms that reserve no slot).
  * @return string Hex signature, or '' when no secret is available.
@@ -131,7 +137,7 @@ function easyopt_preload_signature( $slot = '' ) {
     if ( '' === $secret ) {
         return '';
     }
-    return hash_hmac( 'sha256', 'easyopt_preload|' . (string) $slot, $secret );
+    return hash_hmac( 'sha256', 'easyopt_preload|' . EASYOPT_VERSION . '|' . (string) $slot, $secret );
 }
 
 if ( isset( $_GET['eopreload'] ) ) { // phpcs:ignore WordPress.Security.NonceVerification
@@ -399,6 +405,15 @@ EasyOpt_Tracker::register();
 // admin/cron upkeep hook, and nothing else — dormant until an account
 // exists, so the legacy path is unaffected.
 if ( class_exists( 'EasyOpt_REST_Cloud' ) ) { EasyOpt_REST_Cloud::register(); }
+// (2.9.0) Speed Report: PageSpeed scores over time, drop alerts, the posts
+// list's Speed column. Nothing of it runs on a page view; the real-visitor
+// loader (EasyOpt_RUM) only while its autoloaded option is set.
+add_action( 'rest_api_init', array( 'EasyOpt_Speed_Report', 'rest_init' ) );
+if ( is_admin() || wp_doing_cron() || ( defined( 'WP_CLI' ) && WP_CLI ) ) {
+    EasyOpt_Speed_Report::init();
+} elseif ( get_option( 'easyopt_rum' ) ) {
+    EasyOpt_RUM::init();
+}
 
 // Register 'weekly' cron interval if not already available.
 add_filter( 'cron_schedules', function ( $schedules ) {
@@ -593,16 +608,24 @@ EasyOpt_Notices::init();
 // avoid. Frontend delivery is a separate class (EasyOpt_Images_Delivery),
 // loaded by that ladder only when the feature is on.
 //
-// The string callback below does NOT autoload: rest_api_init fires only on
+// The string callbacks below do NOT autoload: rest_api_init fires only on
 // REST requests, which is how the queue runner's loopback reaches the
 // optimize/restore handlers without costing frontend requests anything.
+// init() runs there too because uploads arrive over REST: the block editor's
+// always, and since WP 7.2 the Media Library's in Chrome and Edge.
 add_action( 'rest_api_init', array( 'EasyOpt_Images', 'init_always' ) );
+add_action( 'rest_api_init', array( 'EasyOpt_Images', 'init' ) );
 if ( is_admin() || wp_doing_cron() || ( defined( 'WP_CLI' ) && WP_CLI ) ) {
     EasyOpt_Images::init_always();
     EasyOpt_Images::init();
 }
 EasyOpt_Compat_Builders::init();
 add_action( 'plugins_loaded', array( 'EasyOpt_Compat_WooCommerce', 'init' ), 20 );
+// (2.9.0) The currency-cookie lookup is registered now, not in init() at
+// plugins_loaded:20. The runtime serve path reads the cookie list at
+// plugins_loaded:-100000, when every plugin file has loaded but :20 has not
+// run yet, so it looked for the default-currency file for every shopper.
+add_filter( 'easyopt_cache_include_cookies', array( 'EasyOpt_Compat_WooCommerce', 'register_currency_cookies' ) );
 EasyOpt_Compat_BBPress::init();
 EasyOpt_Compat_LazyLoad::init();
 if ( class_exists( 'EasyOpt_Compat_Fonts' ) ) {
@@ -720,6 +743,9 @@ final class Easy_Optimizer {
                 add_action( 'plugins_loaded', array( 'EasyOpt_Cache', 'maybe_serve_cache' ), -100000 );
             }
             add_action( 'plugins_loaded', array( 'EasyOpt_Cache', 'init' ), 1 );
+            // (2.9.0) Longer-lasting visitor nonces. Here, not in init(): it
+            // must be in place before any plugin makes a nonce.
+            add_filter( 'nonce_life', array( 'EasyOpt_Cache', 'visitor_nonce_life' ), 99 );
         }
         if ( class_exists( 'EasyOpt_Cache_Preload' ) ) {
             add_action( 'init', array( 'EasyOpt_Cache_Preload', 'init' ) );
@@ -831,6 +857,47 @@ final class Easy_Optimizer {
             $new = substr( $tag, 0, 5 ) . ' class="noojs"' . substr( $tag, 5 );
         }
         return substr_replace( $html, $new, $m[0][1], strlen( $tag ) );
+    }
+
+    /**
+     * (2.9.0) Move `<meta charset>` back to the top of <head>.
+     *
+     * Browsers read the charset from the first 1024 bytes only. The Used CSS,
+     * LCP preloads and hints are put right after <head>, which pushed the
+     * theme's `<meta charset="UTF-8">` 300 KB down. A cached page served
+     * without a charset header (the plain .html file) was then read as
+     * Windows-1252: icon glyphs in CSS `content` became "ï„‡" and accented
+     * text broke (lipstickinvestigations.com.au).
+     *
+     * @param string $html
+     * @return string
+     */
+    public static function charset_first( $html ) {
+        if ( ! is_string( $html ) || ! preg_match( '/<head\b[^>]*>/i', $html, $h, PREG_OFFSET_CAPTURE ) ) {
+            return $html;
+        }
+        $start = $h[0][1] + strlen( $h[0][0] );
+        $end   = stripos( $html, '</head>', $start );
+        if ( false === $end ) {
+            return $html;
+        }
+        $re = '/<meta\b[^>]*?(?:\scharset\s*=|\shttp-equiv\s*=\s*["\']?content-type)[^>]*>/i';
+        if ( ! preg_match( $re, $html, $m, PREG_OFFSET_CAPTURE, $start ) || $m[0][1] > $end ) {
+            return $html;
+        }
+        $at = $m[0][1];
+        if ( '' === trim( substr( $html, $start, $at - $start ) ) ) {
+            return $html; // Already first.
+        }
+        // Not a "<meta charset" written inside a script or style.
+        $before = substr( $html, $start, $at - $start );
+        if ( substr_count( strtolower( $before ), '<script' ) !== substr_count( strtolower( $before ), '</script' )
+            || substr_count( strtolower( $before ), '<style' ) !== substr_count( strtolower( $before ), '</style' ) ) {
+            return $html;
+        }
+        $tag  = $m[0][0];
+        $html = substr_replace( $html, '', $at, strlen( $tag ) );
+        return substr_replace( $html, $tag, $start, 0 );
     }
 
     /**
@@ -981,6 +1048,11 @@ final class Easy_Optimizer {
         $easyopt_cache_on = class_exists( 'EasyOpt_Config' )
             ? (int) EasyOpt_Config::get( 'cache', 0 )
             : 1;
+        // (2.9.0) Where the host serves pages (WordPress.com), our cache is
+        // never served either, so the preloader fallback doesn't exist there.
+        if ( $easyopt_cache_on && class_exists( 'EasyOpt_Cache' ) && EasyOpt_Cache::host_serves_pages() ) {
+            $easyopt_cache_on = 0;
+        }
         // (2.5.0) Read via the expiring-flag helper: the skip flag now
         // auto-expires after 12h and needs 3 consecutive blank loopbacks to
         // trip (see EasyOpt_Cache_Preload::set_live_buffer_reliable), so a
@@ -1275,6 +1347,8 @@ final class Easy_Optimizer {
                 // which is what decides whether it is needed at all.
                 $buffer = $this->maybe_inject_lazy_runtime( $buffer );
                 $buffer = self::ensure_noojs_class( $buffer );
+                // Truly last: everything above may add to the top of <head>.
+                $buffer = self::charset_first( $buffer );
             }
 
             // Page cache — final step. Writes the fully-processed HTML to disk
@@ -1389,6 +1463,8 @@ final class Easy_Optimizer {
                 // which is what decides whether it is needed at all.
                 $buffer = $this->maybe_inject_lazy_runtime( $buffer );
                 $buffer = self::ensure_noojs_class( $buffer );
+                // Truly last: everything above may add to the top of <head>.
+                $buffer = self::charset_first( $buffer );
             }
         } catch ( \Throwable $e ) {
             if ( class_exists( 'EasyOpt_Debug_Log' ) ) {
@@ -1597,6 +1673,53 @@ register_activation_hook( EASYOPT_PLUGIN_FILE, function () {
 } );
 
 /**
+ * (2.8.2) Remove what the retired image services left behind.
+ *
+ *   - v2.5 FluxCDN (SureCart licence, per-site zone): its connection,
+ *     licence, probe and notice state, its cron events and its usage cache.
+ *     Every v2.5 licence has expired; nothing reads these any more.
+ *   - The Free Plan's token connection: the token, the server-signed URL
+ *     map and its image counters. A site still connected that way (no key
+ *     material) is disconnected locally; the service no longer accepts the
+ *     token, so it was serving original images already.
+ *
+ * Idempotent: every step is a no-op once done.
+ */
+function easyopt_retire_legacy_cdn() {
+    $dead = array(
+        'easyopt_fluxcdn_api_key', 'easyopt_fluxcdn_verified', 'easyopt_fluxcdn_endpoint',
+        'easyopt_fluxcdn_license_key', 'easyopt_fluxcdn_activation_id', 'easyopt_fluxcdn_fingerprint',
+        'easyopt_fluxcdn_probe_state', 'easyopt_fluxcdn_transform_sig', 'easyopt_fluxcdn_query_urls',
+        'easyopt_cloud_token', 'easyopt_cloud_images_used', 'easyopt_cloud_image_cap',
+    );
+
+    // Token-only Cloud connection: wipe it before the token goes, while
+    // the Cloud client can still see the account it is wiping.
+    if ( class_exists( 'EasyOpt_Config' ) && '' !== (string) EasyOpt_Config::get( 'cloud_account', '' )
+        && '' === (string) EasyOpt_Config::get( 'cloud_key', '' ) && class_exists( 'EasyOpt_CDN_Cloud' ) ) {
+        EasyOpt_CDN_Cloud::disconnect();
+    }
+
+    // The settings blob. The credential store cleans itself: it keeps only
+    // what EasyOpt_Config::secret_keys() lists.
+    $v = get_option( 'easyopt_settings' );
+    if ( is_array( $v ) ) {
+        $kept = array_diff_key( $v, array_flip( $dead ) );
+        if ( $kept !== $v ) {
+            update_option( 'easyopt_settings', $kept );
+        }
+    }
+
+    foreach ( array( 'easyopt_fluxcdn_revoked', 'easyopt_fluxcdn_moved', 'easyopt_fluxcdn_pending_release', 'easyopt_cloud_map' ) as $opt ) {
+        delete_option( $opt );
+    }
+    delete_transient( 'easyopt_fluxcdn_usage' );
+    delete_transient( 'easyopt_fluxcdn_admin_lic_check' );
+    wp_clear_scheduled_hook( 'easyopt_fluxcdn_reprobe' );
+    wp_clear_scheduled_hook( 'easyopt_fluxcdn_admin_maintenance' );
+}
+
+/**
  * Finalize install. Idempotent — safe to call repeatedly.
  * Installs drop-in, writes htaccess, creates tables.
  */
@@ -1659,6 +1782,25 @@ function easyopt_finalize_install() {
     // (2.8.0) "Delay JS, method = defer" → the separate Defer JS engine.
     if ( method_exists( 'EasyOpt_Config', 'migrate_legacy_js_method' ) ) {
         EasyOpt_Config::migrate_legacy_js_method();
+    }
+    // (2.9.0) Delay's Exclude jQuery default went from on to off: an update
+    // stores the old on. Before the split below, so Defer copies it.
+    if ( method_exists( 'EasyOpt_Config', 'migrate_delay_jquery_default' ) ) {
+        EasyOpt_Config::migrate_delay_jquery_default( $is_update );
+    }
+    // (2.9.0) Defer's own jQuery / URL settings, lazy load's iframe list.
+    if ( method_exists( 'EasyOpt_Config', 'migrate_split_settings' ) ) {
+        EasyOpt_Config::migrate_split_settings();
+    }
+
+    // (2.8.2) The v2.5 FluxCDN and the Free Plan's token connection are gone.
+    easyopt_retire_legacy_cdn();
+
+    // (2.9.0) A site already paying before 2.9.0 is not a new upgrade.
+    if ( class_exists( 'EasyOpt_CDN_Cloud' ) && EasyOpt_CDN_Cloud::is_connected()
+        && ! EasyOpt_CDN_Cloud::is_unpaid() && 0 === EasyOpt_CDN_Cloud::trial_days_left()
+        && ! EasyOpt_CDN_Cloud::trial_expired() ) {
+        add_option( 'easyopt_cloud_paid_seen', time(), '', 'no' );
     }
 
     // Stamp the new version BEFORE the clear/preload below so any racing
@@ -1756,6 +1898,13 @@ function easyopt_finalize_install() {
         EasyOpt_Unused_CSS::clear_used_css_only();
     }
     update_option( 'easyopt_css_logic_version', $easyopt_css_logic, false );
+
+    // (2.9.0, CVE-2026-137005) On update, the one-time clean-ups of
+    // easyopt_update_cleanup(). Not gated on the preload toggle or the cache
+    // being on: the web server serves those files straight from disk either way.
+    if ( $is_update ) {
+        easyopt_update_cleanup();
+    }
 
     // ── On update only: clear the page cache and re-warm it. ──
     // The cache is cleared so stale HTML rendered by the previous version is
@@ -1881,6 +2030,39 @@ add_action( 'admin_init', function () {
     easyopt_finalize_install();
 }, 5 );
 
+/**
+ * (2.9.0, CVE-2026-137005) One-time clean-ups after an update:
+ *   - delete cache folders an earlier version may have written for another
+ *     host (a page planted there is reachable at its direct URL under
+ *     wp-content/cache/easyopt/);
+ *   - move the debug log off its old fixed address, easyopt-logs/debug.log.
+ * Idempotent. Run by finalize_install() on update and by the first cron run
+ * of each version (easyopt_cron_update_cleanup()).
+ */
+function easyopt_update_cleanup() {
+    if ( class_exists( 'EasyOpt_Cache' ) && method_exists( 'EasyOpt_Cache', 'remove_foreign_host_dirs' ) ) {
+        EasyOpt_Cache::remove_foreign_host_dirs();
+    }
+    if ( class_exists( 'EasyOpt_Debug_Log' ) && method_exists( 'EasyOpt_Debug_Log', 'retire_guessable_file' ) ) {
+        EasyOpt_Debug_Log::retire_guessable_file();
+    }
+}
+
+/**
+ * (2.9.0) The same clean-ups without waiting for an admin. finalize_install()
+ * runs on the next admin_init, and an auto-updated site can go weeks without
+ * an admin visit. The first cron run of each version does them instead.
+ * Cron only, so no visitor request pays for it.
+ */
+function easyopt_cron_update_cleanup() {
+    if ( ! wp_doing_cron() || EASYOPT_VERSION === (string) get_option( 'easyopt_update_cleanup', '' ) ) {
+        return;
+    }
+    update_option( 'easyopt_update_cleanup', EASYOPT_VERSION, false );
+    easyopt_update_cleanup();
+}
+add_action( 'init', 'easyopt_cron_update_cleanup', 2 );
+
 // Plugin deactivation — clean up all on-disk + cron state.
 register_deactivation_hook( EASYOPT_PLUGIN_FILE, function () {
     // Drop-in must come off before WP_CACHE → otherwise wp-settings.php
@@ -1918,6 +2100,10 @@ register_deactivation_hook( EASYOPT_PLUGIN_FILE, function () {
     wp_clear_scheduled_hook( 'easyopt_delayed_preload_start' );
     wp_clear_scheduled_hook( 'easyopt_cdn_health' ); // (2.8.0) re-added by admin_init on reactivation
     wp_clear_scheduled_hook( 'easyopt_cache_expire' ); // (2.8.2) re-added on the next request after reactivation
+    // (2.9.0) Speed Report: the daily sync is re-added by admin_init while Pro is connected.
+    wp_clear_scheduled_hook( 'easyopt_speed_daily' );
+    wp_clear_scheduled_hook( 'easyopt_speed_flush' );
+    wp_clear_scheduled_hook( 'easyopt_speed_post_test' );
 } );
 
 
@@ -1929,117 +2115,9 @@ register_deactivation_hook( EASYOPT_PLUGIN_FILE, function () {
 // time; Elementor maintains them across edits (no file mutation).
 add_filter( 'elementor/files/css/selectors', array( 'EasyOpt_CDN', 'elementor_selectors_filter' ), 10, 2 );
 
-// FluxCDN: refresh license status when an admin loads wp-admin, so a revoked
-// license flips the panel to disconnected within one admin page load (not only
-// when the Image Optimization tab's usage call runs).
-// (2.5.4 / perf #4) The maintenance chain below used to run INLINE in
-// admin_init: usage_status(true) is a blocking HTTP call to the licensing
-// service, reprobe/retry are more remote calls, and a transform-signature
-// change triggered a synchronous remote purge + full local cache clear —
-// all inside the admin page the user was waiting on, every 10 minutes.
-// admin_init now only schedules a single cron event (one transient read +
-// at most one schedule write per window); the chain itself runs detached.
-// Same work, same 10-minute cadence, none of the admin TTFB.
-add_action( 'admin_init', function () {
-    if ( ! current_user_can( 'manage_options' ) ) { return; }
-    if ( '' === (string) EasyOpt_Config::get( 'fluxcdn_license_key', '' ) ) { return; }
-    if ( get_transient( 'easyopt_fluxcdn_admin_lic_check' ) ) { return; }
-    set_transient( 'easyopt_fluxcdn_admin_lic_check', 1, 10 * MINUTE_IN_SECONDS );
-    if ( ! wp_next_scheduled( 'easyopt_fluxcdn_admin_maintenance' ) ) {
-        wp_schedule_single_event( time() - 1, 'easyopt_fluxcdn_admin_maintenance' );
-        if ( function_exists( 'spawn_cron' ) ) {
-            spawn_cron(); // non-blocking 0.01s loopback — fires the event now
-        }
-    }
-} );
-
-// (2.5.4 / perf #4) Detached handler for the chain above.
-add_action( 'easyopt_fluxcdn_admin_maintenance', function () {
-    if ( ! class_exists( 'EasyOpt_CDN' ) ) { return; }
-    if ( '' === (string) EasyOpt_Config::get( 'fluxcdn_license_key', '' ) ) { return; }
-    EasyOpt_CDN::usage_status( true );
-    // (2.5.3) While the delivery gate is closed (SSL still provisioning or
-    // origin blocked), re-probe on every throttled admin visit too — a
-    // failed one-shot cron must never leave a paying customer stuck at
-    // "warming up" forever.
-    EasyOpt_CDN::reprobe();
-    // M2: retry any activation releases that failed on disconnect/rollback.
-    EasyOpt_CDN::retry_pending_releases();
-    // M9: transform settings (quality/format/max-width) changed → every CDN
-    // URL changes. Purge the zone so stale variants don't double the cache
-    // footprint, and clear the local page cache so pages re-render.
-    $sig = EasyOpt_CDN::transform_signature();
-    if ( $sig !== (string) EasyOpt_Config::get( 'fluxcdn_transform_sig', '' ) ) {
-        EasyOpt_Config::set( 'easyopt_fluxcdn_transform_sig', $sig );
-        EasyOpt_CDN::remote_purge();
-        if ( class_exists( 'EasyOpt_Cache' ) && method_exists( 'EasyOpt_Cache', 'clear_all' ) ) {
-            EasyOpt_Cache::clear_all();
-        }
-    }
-} );
-
-// FluxCDN (H4): the license is bound to the site URL it was activated for.
-// After a migration/clone the URLs no longer match — rewriting is already
-// stopped by is_connected(); this notice tells the admin how to fix it.
-add_action( 'admin_notices', function () {
-    if ( ! current_user_can( 'manage_options' ) || ! class_exists( 'EasyOpt_CDN' ) ) { return; }
-    $fp = (string) EasyOpt_Config::get( 'fluxcdn_fingerprint', '' );
-    if ( '' === $fp || '' === (string) EasyOpt_Config::get( 'fluxcdn_license_key', '' ) ) { return; }
-    if ( EasyOpt_CDN::norm_site( $fp ) === EasyOpt_CDN::norm_site( get_site_url() ) ) { return; }
-    // Stay quiet on obvious staging/dev copies — nagging there is noise.
-    $host = (string) wp_parse_url( get_site_url(), PHP_URL_HOST );
-    if ( preg_match( '/(\.local$|^localhost|staging|\.test$|\.dev$)/i', $host )
-        || ( function_exists( 'wp_get_environment_type' ) && 'production' !== wp_get_environment_type() ) ) {
-        return;
-    }
-    $fp_stamp = md5( EasyOpt_CDN::norm_site( $fp ) . '|' . EasyOpt_CDN::norm_site( get_site_url() ) );
-    if ( EasyOpt_Notices::dismissed( 'fluxcdn_fingerprint', $fp_stamp ) ) { return; }
-    printf(
-        '<div class="notice notice-warning"><p><strong>%s</strong> %s%s</p></div>',
-        esc_html__( 'FluxCDN paused:', 'easy-optimizer' ),
-        sprintf(
-            /* translators: %s: previously activated site URL */
-            esc_html__( 'this license was activated for %s, but the site URL has changed. Open Media → Images → Smart Images and reconnect to resume image delivery.', 'easy-optimizer' ),
-            esc_html( $fp )
-        ),
-        EasyOpt_Notices::link( 'fluxcdn_fingerprint', $fp_stamp ) // phpcs:ignore WordPress.Security.EscapeOutput
-    );
-} );
-
-// FluxCDN: license-revoked / license-moved warning (set by the usage check).
-add_action( 'admin_notices', function () {
-    $revoked_stamp = get_option( 'easyopt_fluxcdn_revoked' );
-    if ( ! current_user_can( 'manage_options' ) || ! $revoked_stamp ) {
-        return;
-    }
-    // Dismiss persists for THIS revocation; a future re-revocation stamps a
-    // new timestamp and the notice returns.
-    if ( EasyOpt_Notices::dismissed( 'fluxcdn_revoked', $revoked_stamp ) ) {
-        return;
-    }
-    if ( get_option( 'easyopt_fluxcdn_moved' ) ) {
-        printf(
-            '<div class="notice notice-warning"><p><strong>%s</strong> %s</p></div>',
-            esc_html__( 'FluxCDN paused on this site:', 'easy-optimizer' ),
-            esc_html__( 'this license is now active on a different website (its seat was moved). Images serve from your own server here. Reconnect from Media → Images → Smart Images to move the license back, or upgrade to a multi-site plan.', 'easy-optimizer' )
-            . EasyOpt_Notices::link( 'fluxcdn_revoked', $revoked_stamp ) // phpcs:ignore WordPress.Security.EscapeOutput -- link() escapes internally
-        );
-        return;
-    }
-    printf(
-        '<div class="notice notice-error"><p><strong>%s</strong> %s</p></div>',
-        esc_html__( 'FluxCDN disconnected:', 'easy-optimizer' ),
-        esc_html__( 'your license was revoked or the subscription ended. Images are serving from your own server. Renew your subscription and reconnect from Media → Images → Smart Images.', 'easy-optimizer' )
-        . EasyOpt_Notices::link( 'fluxcdn_revoked', $revoked_stamp ) // phpcs:ignore WordPress.Security.EscapeOutput -- link() escapes internally
-    );
-} );
-
 // FluxCDN: global image-error fallback (replaces per-tag onerror).
 add_action( 'wp_head', array( 'EasyOpt_CDN', 'print_fallback_script' ), 4 );
 
-// FluxCDN (2.5.3): background SSL/delivery re-probe — flips the emission
-// gate to 'ok' once the endpoint provably serves an image over HTTPS.
-add_action( 'easyopt_fluxcdn_reprobe', array( 'EasyOpt_CDN', 'reprobe' ) );
 
 // (2.8.0) CDN health: an unreachable CDN (Cloud asset delivery or the site's
 // own) stops being used until it answers again. Checked every 15 minutes
@@ -2088,8 +2166,9 @@ add_action( 'admin_notices', function () {
             <?php
             if ( $pages > 0 ) {
                 printf(
+                    /* translators: %s: number of cached pages, in bold */
                     esc_html__( '🎉 Easy Optimizer has cached %s pages on your site!', 'easy-optimizer' ),
-                    '<strong>' . number_format_i18n( $pages ) . '</strong>'
+                    '<strong>' . esc_html( number_format_i18n( $pages ) ) . '</strong>'
                 );
                 echo '<br>';
             }
@@ -2217,8 +2296,8 @@ add_action( 'admin_notices', function () {
             <strong><?php esc_html_e( 'Easy Optimizer:', 'easy-optimizer' ); ?></strong>
             <?php
             echo wp_kses_post( sprintf(
-                /* translators: %s: <code>DISABLE_WP_CRON</code> */
-                __( 'WP-Cron is disabled (%s is true in your wp-config.php). Cache preload, cache cleanup, and auto-restart-after-clear depend on background jobs that require either WP-Cron to be enabled, or a real system cron hitting %s every minute. Until one of those is in place, preload won\'t progress.', 'easy-optimizer' ),
+                /* translators: 1: <code>DISABLE_WP_CRON</code>, 2: <code>wp-cron.php</code> */
+                __( 'WP-Cron is disabled (%1$s is true in your wp-config.php). Cache preload, cache cleanup, and auto-restart-after-clear depend on background jobs that require either WP-Cron to be enabled, or a real system cron hitting %2$s every minute. Until one of those is in place, preload won\'t progress.', 'easy-optimizer' ),
                 '<code>DISABLE_WP_CRON</code>',
                 '<code>wp-cron.php</code>'
             ) );

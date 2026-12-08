@@ -44,6 +44,9 @@ class EasyOpt_Save_Coordinator {
         // should no longer exist.
         'easyopt_cache_gzip',
         'easyopt_cache_separate_mobile',
+        // (2.9.0) A nonce made with one life fails a check made with another:
+        // every nonce in the cached pages would stop working.
+        'easyopt_cache_visitor_nonces',
         'easyopt_cache_logged_in',
         'easyopt_cache_exclude_urls',
         // (2.8.0) Role-keyed and user-keyed files have different names.
@@ -65,6 +68,8 @@ class EasyOpt_Save_Coordinator {
         'easyopt_delay_js_external_only',
         'easyopt_defer_js',
         'easyopt_defer_js_exclude',
+        'easyopt_defer_js_exclude_urls',   // (2.9.0)
+        'easyopt_defer_js_exclude_jquery', // (2.9.0)
         'easyopt_minify_css',
         'easyopt_minify_js',
         'easyopt_unused_css',
@@ -84,6 +89,7 @@ class EasyOpt_Save_Coordinator {
         'easyopt_add_missing_dims',
         'easyopt_dims_exclude',
         'easyopt_lazyload_exclude',
+        'easyopt_lazyload_exclude_frames', // (2.9.0)
         'easyopt_lazyload_exclude_first',
         'easyopt_lazy_native',             // (2.7.2) native vs JS markup
         'easyopt_font_display_swap',
@@ -97,6 +103,7 @@ class EasyOpt_Save_Coordinator {
         // flip must not wait for the page cache to expire.
         'easyopt_cloud_assets',
         'easyopt_cloud_unused_css',
+        'easyopt_cloud_css_mode',          // (2.9.0)
         'easyopt_cloud_assets_exclude',    // (2.7.2)
         'easyopt_cdn_custom',              // (2.8.0) own CDN
         'easyopt_cdn_custom_url',
@@ -105,9 +112,6 @@ class EasyOpt_Save_Coordinator {
         'easyopt_preconnect',              // (2.7.2) resource hints
         'easyopt_image_exclude',
         'easyopt_elementor_bg_cdn',
-        'easyopt_fluxcdn_api_key',
-        'easyopt_fluxcdn_verified',
-        'easyopt_fluxcdn_endpoint',
         'easyopt_fluxcdn_format',
         'easyopt_fluxcdn_quality',
         'easyopt_fluxcdn_max_width',
@@ -143,6 +147,7 @@ class EasyOpt_Save_Coordinator {
         'easyopt_unused_css_include_inline',
         'easyopt_unused_css_post_types_only',
         'easyopt_unused_css_passthrough_stylesheets', // (2.7.2) copied whole vs tree-shaken
+        'easyopt_cloud_css_mode',          // (2.9.0) Remove vs Critical
     );
 
     /** Deferred operations queued from the save listener, drained at shutdown. */
@@ -264,10 +269,6 @@ class EasyOpt_Save_Coordinator {
             // the OLD variant alongside the new one = double download).
             if ( class_exists( 'EasyOpt_LCP' ) && method_exists( 'EasyOpt_LCP', 'clear_all' ) ) {
                 EasyOpt_LCP::clear_all();
-            }
-            if ( EasyOpt_CDN::is_connected() ) {
-                EasyOpt_Config::set( 'easyopt_fluxcdn_transform_sig', EasyOpt_CDN::transform_signature() );
-                add_action( 'shutdown', array( 'EasyOpt_CDN', 'remote_purge' ), 20 ); // after the response is released
             }
         }
 

@@ -56,16 +56,22 @@ class EasyOpt_Settings {
             true
         );
 
+        // (2.9.0) Speed Report renderer, mounted by the React app's Speed Report page.
+        wp_register_script( 'easyopt-speed-report', EASYOPT_URL . 'assets/speed-report.js', array(), EASYOPT_VERSION, true );
+
         // React dashboard — depends on wp-element (WordPress's bundled React).
         wp_enqueue_script(
             'easyopt-dashboard',
             EASYOPT_URL . 'assets/app.js',
-            array( 'wp-element', 'freemius-checkout' ), // React via WordPress
+            array( 'wp-element', 'freemius-checkout', 'easyopt-speed-report' ), // React via WordPress
             defined( 'EASYOPT_VERSION' ) ? EASYOPT_VERSION : '2.0.0',
             true
         );
 
         wp_enqueue_style( 'easyopt-admin', EASYOPT_URL . 'assets/style.css', array(), EASYOPT_VERSION );
+
+        // (2.9.0) Speed Report: its renderer is plain JS loaded before the app.
+        wp_enqueue_style( 'easyopt-speed-report', EASYOPT_URL . 'assets/speed-report.css', array( 'easyopt-admin' ), EASYOPT_VERSION );
 
         // (2.7.3) The Smart Images tab-view ping is gone: it logged a row per
         // admin per hour and measured nothing analyze_started does not.
@@ -154,6 +160,13 @@ class EasyOpt_Settings {
             'pageTestNonce' => wp_create_nonce( 'easyopt_page_test' ),
             // (2.8.0) Last CDN reachability check, per CDN.
             'cdnHealth' => class_exists( 'EasyOpt_CDN_Assets' ) ? EasyOpt_CDN_Assets::health() : array(),
+            // (2.9.0) Cloud CSS: entitled, pages rendered this month, waiting.
+            'cloudCss'  => class_exists( 'EasyOpt_Cloud_CSS' ) ? EasyOpt_Cloud_CSS::summary() : array( 'entitled' => false ),
+            // (2.9.0) The host's page cache serves pages in place of ours (WordPress.com).
+            'hostServesPages' => class_exists( 'EasyOpt_Cache' ) && EasyOpt_Cache::host_serves_pages(),
+            // (2.9.0) When on-visit optimization is paused by the blank-page
+            // safety switch: its end as a UNIX time, else 0.
+            'livePausedUntil' => self::live_paused_until(),
             'stats'     => $stats,
             'modules'   => $modules,
             'dbTasks'   => $db_tasks,
@@ -175,7 +188,7 @@ class EasyOpt_Settings {
             // Where "Start Free" sends people. The trial itself is run
             // by Freemius, not by us, so this points at the Freemius-hosted
             // trial/checkout. Filterable so the URL is not hard-coded in JS.
-            'trialUrl'  => apply_filters( 'easyopt_cloud_trial_url', 'https://fluxpress.io/pricing?utm_source=plugin&utm_medium=cloud_tab' ),
+            'trialUrl'  => apply_filters( 'easyopt_cloud_trial_url', 'https://fluxpress.io/easy-optimizer-pro/?utm_source=plugin&utm_medium=cloud_tab' ),
             // Freemius Checkout overlay identifiers. All three are public keys
             // (safe to ship in page source); filterable so they are not frozen
             // into the JS bundle.
@@ -197,6 +210,22 @@ class EasyOpt_Settings {
         <div id="easyopt-app"></div>
         </form>
         <?php
+    }
+
+    /**
+     * (2.9.0) End of the blank-page safety switch's pause as a UNIX time, or 0
+     * when on-visit optimization is not paused (also 0 where the switch
+     * doesn't apply: page cache off, or a host that serves pages itself).
+     *
+     * @return int
+     */
+    private static function live_paused_until() {
+        if ( ! class_exists( 'EasyOpt_Cache_Preload' ) || ! class_exists( 'EasyOpt_Cache' )
+            || ! EasyOpt_Cache::is_enabled() || EasyOpt_Cache::host_serves_pages()
+            || ! EasyOpt_Cache_Preload::live_buffer_skipped() ) {
+            return 0;
+        }
+        return max( 0, (int) get_option( 'easyopt_skip_live_buffer', 0 ) );
     }
 
     /**
@@ -248,6 +277,19 @@ class EasyOpt_Settings {
                 <symbol id="eop-i-upload" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></symbol>
                 <?php // (2.6.0) Debug Issues panel — wrench reads as "diagnose / fix" and none of the existing glyphs carried that meaning. Feather "tool" outline, matching the stroke style of every symbol above. ?>
                 <symbol id="eop-i-wrench" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/></symbol>
+                <?php // (2.9.0) Speed Report. Same stroke style. ?>
+                <symbol id="eop-i-trend" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 17 9 11 13 15 21 7"/><polyline points="14 7 21 7 21 14"/></symbol>
+                <symbol id="eop-i-phone" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></symbol>
+                <symbol id="eop-i-desktop" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="4" width="20" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
+                <symbol id="eop-i-mail" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></symbol>
+                <symbol id="eop-i-users" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+                <symbol id="eop-i-calendar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></symbol>
+                <symbol id="eop-i-play" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="7 4 19 12 7 20 7 4"/></symbol>
+                <symbol id="eop-i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></symbol>
+                <symbol id="eop-i-plug" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 2v6M15 2v6M6 8h12v4a6 6 0 0 1-12 0V8zM12 18v4"/></symbol>
+                <symbol id="eop-i-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+                <symbol id="eop-i-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M19 12l-7 7-7-7"/></symbol>
+                <symbol id="eop-i-up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
             </defs>
         </svg>
         <?php

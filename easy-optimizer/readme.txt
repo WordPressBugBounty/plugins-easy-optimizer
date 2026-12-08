@@ -3,9 +3,9 @@ Contributors: easywpstuff, uzairwp
 Donate link: https://paypal.me/uzairwp
 Tags: speed, cache, core web vitals, pagespeed, lazy load
 Requires at least: 6.4
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 2.8.2
+Stable tag: 2.9.0
 License: GNU General Public License v2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -24,12 +24,12 @@ Every toggle maps to a specific Google Lighthouse recommendation — enable it, 
 * **Full Page Caching:** Serve static HTML with sub-millisecond TTFB, with separate mobile and desktop caches and automatic preloading that warms your homepage, menus and content in the background, and again after a full cache clear.
 * **Compression & Browser Caching:** Turn on Gzip or Brotli text compression and long-lived browser-cache (Expires) headers to shrink transfer size and stop repeat visitors re-downloading the same assets — resolving Lighthouse's "Enable text compression" and "Serve static assets with an efficient cache policy".
 * **Redis Object Cache:** Add a persistent object cache that keeps repeated database and option lookups in Redis, cutting MySQL load on dynamic, logged-in and WooCommerce pages. Works with Relay, PhpRedis or the bundled Predis client (no PHP extension required) and reads your host's `WP_REDIS_*` constants automatically. It defers to any object-cache drop-in already installed instead of overwriting it, never edits `wp-config.php`, and includes a one-click flush plus a live status panel (connection, memory, Redis version).
-* **Remove Unused CSS:** Fix Lighthouse's "Reduce unused CSS" by serving a slim, per-page-type stylesheet — eliminating render-blocking CSS and lifting your LCP. A built-in fail-safe keeps your original styles until a valid stylesheet is generated, so pages never render unstyled.
+* **Remove Unused CSS:** Fix Lighthouse's "Reduce unused CSS" by serving a slim, per-page-type stylesheet, inline or as a file, while the original CSS files wait for the first interaction (Delay) or load in the background (Async) — lifting your LCP. A built-in fail-safe keeps your original styles until a valid stylesheet is generated, so pages never render unstyled.
 * **Minify CSS & JavaScript:** Strip comments and whitespace from your local CSS and JS files, caching each minified file on disk so it is processed only once. Already-minified files are skipped, and relative `url()`/`@import` paths are rewritten so assets keep resolving. Works independently of Remove Unused CSS and Delay JS.
-* **Delay & Defer JavaScript:** Cut Total Blocking Time and improve INP by delaying script execution until user interaction, deferring scripts natively, or both, each with its own exclusion list. jQuery is excluded by default, common analytics, ads and chat tags and your active plugins can be excluded in one click, and a script's dependencies and inline data stay with it.
-* **Smart Lazy Loading:** Defer offscreen images, iframes, videos and CSS background images, show a preview image in place of YouTube players until the visitor presses play, and add missing width/height attributes to prevent layout shift (CLS).
+* **Delay & Defer JavaScript:** Cut Total Blocking Time and improve INP by delaying script execution until user interaction, deferring scripts natively, or both, each with its own exclusion list. Defer leaves jQuery alone by default and Delay can in one click; common analytics, ads and chat tags and your active plugins can be excluded in one click too, and a script's dependencies and inline data stay with it.
+* **Smart Lazy Loading:** Defer offscreen images, iframes, videos and CSS background images (in inline styles and in your theme's and plugins' stylesheet files), show a preview image in place of YouTube players until the visitor presses play, and add missing width/height attributes to prevent layout shift (CLS).
 * **Automatic LCP Preload:** Detect each page's Largest Contentful Paint image and preload it — including responsive `srcset`, `<picture>` and CSS background heroes — stored per URL so every page preloads its own correct hero for faster visual loading.
-* **Image Optimization (WebP & AVIF):** Convert your images to WebP and AVIF on your own server for free, and serve the smaller file to browsers that support it, or connect the optional Cloud Optimization CDN (paid, 14-day trial) to deliver every image resized for each device. Resolves Lighthouse's "Improve image delivery".
+* **Image Optimization (WebP & AVIF):** Convert your images to WebP and AVIF on your own server for free, and serve the smaller file to browsers that support it, or connect the optional Easy Optimizer Pro (paid, 14-day trial) to deliver every image resized for each device. Resolves Lighthouse's "Improve image delivery".
 * **Prefetch Pages:** Start loading the next page while the visitor is still deciding. Easy Optimizer writes one compact set of browser speculation rules into the top of every page, so the browser itself picks the moment — a short hover starts a lightweight prefetch, and, if you switch on prerendering, the mouse going down starts a full prerender. A small inline script also predicts the likeliest next page, such as your most-linked page or a link where a phone stops scrolling, up to four pages per visit. Cart, checkout, account, feed, admin, download and query-string URLs are never touched, and while it is on it replaces WordPress's own speculative loading so a page never carries two competing rule sets.
 * **Font Optimization:** Add `font-display: swap` so text stays visible during webfont loads, with optional per-device font preloading learned from a lightweight beacon.
 * **WordPress Cleanup:** 15 independent toggles to safely switch off unused WordPress core scripts and features (emojis, embeds, XML-RPC, jQuery Migrate, Dashicons, Block Library CSS and more).
@@ -39,11 +39,13 @@ Every toggle maps to a specific Google Lighthouse recommendation — enable it, 
 * **Cloudflare Integration:** Purge your Cloudflare edge cache (tag-based or full zone) whenever the page cache clears, and test your API connection instantly without saving credentials first.
 * **Hosting Integrations:** Detect your environment and purge server-level cache on managed hosts including Kinsta, WP Engine, SiteGround, Cloudways, GridPane, RunCloud, SpinupWP, Rocket.net and WordPress.com.
 * **Accessibility & SEO Fixes:** Resolve common Lighthouse accessibility warnings in real time — missing form labels, ARIA names, iframe titles and un-crawlable links — without editing your theme.
-* **PageSpeed Speed Test:** Run a Google PageSpeed test from your dashboard and compare your score with and without Easy Optimizer, for both mobile and desktop, including Core Web Vitals (LCP, CLS, INP). Works out of the box, or add your own free Google API key for unlimited tests.
+* **PageSpeed Speed Test:** Run a Google PageSpeed test from your dashboard and compare your score with and without Easy Optimizer, for both mobile and desktop, including Core Web Vitals (LCP, CLS, INP). Works out of the box, or add your own free Google API key for unlimited tests. Test any post, page or product from the Speed column in its list.
+* **Speed Insights:** Keep your PageSpeed results on one page: the latest test, what makes up the score and what to fix next. With Easy Optimizer Pro, your chosen pages are tested on phone and desktop every week and kept for 12 months, you get an email when the score drops, and you can measure Core Web Vitals for real visitors.
 * **Debug Issues Panel:** If a page ever looks wrong, switch individual optimizations off for a single page load and find the cause in a couple of clicks — no settings changed, no cache cleared, and no private browsing window needed. It tells you which feature caused it and takes you straight to the exclusion field that makes the fix permanent.
 * **URL Inspector:** See everything Easy Optimizer knows about one page — cache, preload, Used CSS, LCP element and which rules skip it — and "Test this page" to catch JavaScript errors with a suggested fix for each.
 * **WP-CLI & AI Diagnostics:** Clear the cache, run the preload, inspect a page and export or import settings with `wp easyopt`. On WordPress 6.9+, AI assistants connected through the MCP Adapter can read diagnostics (never credentials, never changes).
 * **Find Slow Plugins & Themes (Backend Analyzer):** Profile any page or your admin area on demand to see exactly which plugins, themes and database queries take the most time — so you can pinpoint what is slowing your site down. Nothing runs for real visitors, so there is no added overhead.
+* **Easy Optimizer Pro (optional, paid, 14-day free trial):** Smart CSS opens each page in a real browser, scrolls and clicks it, and keeps only the CSS and fonts the page really uses (Remove), or loads the first screen's CSS first (Critical CSS). Pro also serves images resized for each device, plus CSS, JavaScript and fonts, from a global CDN, and adds scheduled Speed Insights tests and alerts. Everything else in this list is free.
 
 = PageSpeed Insights & Lighthouse Recommendations Addressed =
 
@@ -57,7 +59,7 @@ Lighthouse 13 renamed and merged many performance audits. Where the name changed
 * Minimize main-thread work — Delay JavaScript Execution
 * Third parties — Delay JavaScript Execution, YouTube preview image
 * Minify CSS / Minify JavaScript — Minify CSS, Minify JavaScript
-* Improve image delivery (was: Serve images in next-gen formats / Properly size images) — Optimize images on this server (WebP/AVIF), Cloud Optimization
+* Improve image delivery (was: Serve images in next-gen formats / Properly size images) — Optimize images on this server (WebP/AVIF), Easy Optimizer Pro
 * Layout shift culprits (was: Image elements do not have explicit width and height) — Add Missing Image Dimensions
 * LCP request discovery (was: Preload Largest Contentful Paint image) — Preload LCP
 * Font display (was: Ensure text remains visible during webfont load) — Force Font Display Swap
@@ -145,7 +147,7 @@ Use the exclusion fields on each tab — Cache → Rules has URL and cookie excl
 It minifies your local CSS and JS (caching each file on disk and processing it once). It does not force-combine files into one — under HTTP/2 and HTTP/3 that usually no longer helps and can hurt caching — so Easy Optimizer focuses on minification, delay/defer and removing unused CSS instead.
 
 = Do I need a CDN to use Easy Optimizer? =
-No. Every core feature works without a CDN, including WebP and AVIF conversion on your own server. Cloud Optimization can optionally deliver images resized for each device, and you can connect Cloudflare for edge-cache purging, but neither is required.
+No. Every core feature works without a CDN, including WebP and AVIF conversion on your own server. Easy Optimizer Pro can optionally deliver images resized for each device, and you can connect Cloudflare for edge-cache purging, but neither is required.
 
 = Will it slow down my wp-admin dashboard? =
 No. Optimization features run on your front end, and modules you don't enable are never loaded, so your admin stays responsive. The Backend Analyzer's profiling is on-demand and never runs for real visitors.
@@ -160,7 +162,7 @@ Turn on Remove Unused CSS (Optimization → CSS) so each page gets only the styl
 Turn on Preload LCP (Media → Preload LCP). Easy Optimizer measures each page's main image, including `srcset`, `<picture>` and CSS background heroes, then preloads it with high priority and makes sure it is never lazy-loaded.
 
 = How do I fix "Improve image delivery" in WordPress? =
-Turn on "Optimize images on this server" (Media → Images) to convert your images to WebP and AVIF for free; browsers that support them get the smaller file. To deliver every image resized for each device, connect Cloud Optimization (optional, paid). Add Missing Image Dimensions (Media → Lazy Load) also stops images from moving the layout as they load.
+Turn on "Optimize images on this server" (Media → Images) to convert your images to WebP and AVIF for free; browsers that support them get the smaller file. To deliver every image resized for each device, connect Easy Optimizer Pro (optional, paid). Add Missing Image Dimensions (Media → Lazy Load) also stops images from moving the layout as they load.
 
 = How do I fix "Use efficient cache lifetimes" in WordPress? =
 Turn on Browser Caching (Cache → Page Cache). On Apache and LiteSpeed it adds long-lived cache headers for images, CSS, JavaScript and fonts, so repeat visitors don't download them again. On Nginx these headers come from your server configuration, so ask your host to add them.
@@ -205,7 +207,10 @@ Export settings as JSON from the Settings tab, then import on the destination si
 Editing content clears only the affected URLs — the post or product itself plus its archives, author, date and taxonomy pages (with pagination) — instead of wiping the whole cache, and changing a slug also clears the old URL. Comment and term edits trigger the same targeted, lightweight clears.
 
 = Does Easy Optimizer collect any data? Is it privacy-friendly? =
-The usage analytics are opt-in and off by default. When enabled they send only technical, non-personal data (plugin/WordPress/PHP versions, theme, locale, host flags and your site URL) — never your email, visitor IPs, user data or page content. With analytics left off, nothing is sent anywhere. See the Privacy and External Services sections for the full list.
+The usage analytics are opt-in and off by default. When enabled they send only technical, non-personal data (plugin/WordPress/PHP versions, theme, locale, host flags and your site URL) — never your email, visitor IPs, user data or page content. With analytics left off, nothing is sent anywhere. Real-visitor tracking in Speed Insights (Easy Optimizer Pro) is also off until you switch it on; it uses no cookies, keeps no IP addresses and skips logged-in users. See the Privacy and External Services sections for the full list.
+
+= What is Speed Insights? =
+A page under Easy Optimizer that keeps your PageSpeed results. Free sites see their latest test and what to fix next. With Easy Optimizer Pro, your home page and up to 4 more pages are tested on phone and desktop every week (the home page daily if you like), the history is kept for 12 months, and you get an email when the phone score drops, with the plugin or theme update that came just before it. Pro can also measure real visitors (optional), and a Speed column in Posts, Pages and Products tests any page in one click.
 
 = How do I completely uninstall Easy Optimizer and remove all of its data? =
 On the Settings tab, turn on "Delete all plugin data on uninstall" before deleting the plugin. With it on, removing the plugin cleans up its options, cache files, drop-ins and snapshots; with it off, your settings are preserved in case you reinstall.
@@ -225,34 +230,92 @@ The plugin also fires events you can listen to: `easyopt_cache_cleared_all`, `ea
 
 Each service below is optional and used only for the feature noted.
 
-* FluxPress Adaptive Images (optional, paid) — with Smart Images connected, your public image URLs are rewritten to your CDN for WebP/AVIF conversion and resizing. Contacts fluxpress.io with your license key and site URL on connect and about hourly. Originals are never uploaded. [Terms & Privacy](https://fluxpress.io/privacy)
-* FluxPress PageSpeed proxy — the default speed test; sends your public home URL so no Google API key is needed. [Terms & Privacy](https://fluxpress.io/privacy)
-* Google PageSpeed Insights — if you use your own API key, your public home URL is sent to Google. [Terms](https://developers.google.com/terms) · [Privacy](https://policies.google.com/privacy)
+* Easy Optimizer Pro (optional, paid, 14-day trial) — while connected, the public addresses of your images, CSS, JavaScript and font files are rewritten to cdn.fluxpress.io, which fetches them from your site, converts and resizes images, and serves them from a global network (hosted on bunny.net). The plugin contacts fluxpress.io with your license key and site URL on connect and about hourly, and during a trial with your mobile PageSpeed score before and after Pro. Originals are never uploaded. [Terms & Privacy](https://fluxpress.io/privacy)
+* Easy Optimizer Pro Smart CSS (optional, Pro) — the plugin sends fluxpress.io the public address of each page to optimize. FluxPress opens the page in a browser (hosted on bunny.net) as a logged-out visitor, scrolls and clicks it, and returns which CSS rules, fonts and characters the page uses. [Terms & Privacy](https://fluxpress.io/privacy)
+* Freemius checkout (optional) — pressing Try Pro free or Buy loads the Freemius checkout from checkout.freemius.com, where the trial or purchase is made. After a trial starts, the plugin sends fluxpress.io the Freemius user ID, license ID and email from the checkout, with your site URL, so the site connects itself. [Terms](https://freemius.com/terms/) · [Privacy](https://freemius.com/privacy/)
+* FluxPress PageSpeed proxy — the default speed test; sends the public address of the page being tested (the home page, or a page from the Speed column) so no Google API key is needed. [Terms & Privacy](https://fluxpress.io/privacy)
+* Google PageSpeed Insights — if you use your own API key, the public address of the page being tested is sent to Google. [Terms](https://developers.google.com/terms) · [Privacy](https://policies.google.com/privacy)
 * Cloudflare API — if connected, purges your edge cache when the page cache clears; sends only the URLs and zone ID. [Terms](https://www.cloudflare.com/website-terms/) · [Privacy](https://www.cloudflare.com/privacypolicy/)
 * FluxPress usage analytics — opt-in, off by default; non-personal data only (versions, theme, host, site URL). [Terms & Privacy](https://fluxpress.io/privacy)
+* Easy Optimizer Pro Speed Insights (optional, Pro) — while Pro is connected, the plugin sends fluxpress.io the public addresses of the pages you chose to test, your alert settings and alert email, and a list of changes on the site (plugins and themes activated, deactivated or updated, WordPress updates, Easy Optimizer settings changed), about hourly and two minutes after a change. FluxPress tests those pages with Google PageSpeed Insights and emails you when a score drops. Testing a page from the posts list without Pro uses the FluxPress PageSpeed proxy above. [Terms & Privacy](https://fluxpress.io/privacy)
+* Easy Optimizer real-visitor tracking (optional, Pro, off by default) — when you switch it on, 1 in 4 page views by visitors who are not logged in load a small script that sends the page's path (without the query string), phone or desktop, and its loading, responsiveness and stability times to the FluxPress collector (hosted on bunny.net). The visitor's country is read from the request at the network edge; the IP address is not stored. No cookies or browser storage are used. [Terms & Privacy](https://fluxpress.io/privacy)
 
 == Privacy ==
  
 Easy Optimizer's usage analytics are opt-in and disabled by default. When enabled, it sends the data listed under External Services over an encrypted connection. It never collects your email address, IP address, user data, or site content.
 
+Real-visitor tracking (Speed Insights, Easy Optimizer Pro) is off by default. While it is on, it measures about 1 in 4 page views by visitors who are not logged in, as described under External Services. Timings are kept only as totals: page by page for 90 days and for the whole site for 12 months. Switching it on adds suggested text for your privacy policy to Settings › Privacy.
+
+The real-visitor script includes Google's web-vitals library (version 6.2.3, Apache License 2.0; the license is in `assets/vendor-licenses/`).
+
 == Screenshots ==
 
-1. Dashboard — performance overview with cache statistics, preload progress, feature status toggles and quick-action buttons for clearing cache and Cloudflare.
-2. Cache settings — page cache with serving mode selection (PHP or .htaccess), cache lifetime, separate mobile cache, browser caching, Gzip/Brotli, preload toggle and granular exclusion fields.
-3. JavaScript optimization — delay until interaction or native defer method, jQuery exclusion, script and URL exclusion lists, inline script externalization.
-4. CSS optimization — remove unused CSS with inline or file method, stylesheet behavior (delay, async, remove), selector and stylesheet exclusion, per-post-type mode.
+1. Dashboard — your PageSpeed score before and after Easy Optimizer on mobile and desktop, with LCP, CLS and TBT, plus cache statistics, what to fix next and quick actions to preload or clear the cache.
+2. Cache settings — page cache with serving mode (PHP or .htaccess), cache lifetime, separate mobile cache, cache for logged-in users, browser caching, Gzip/Brotli and preconnect; warm-up and exclusion rules have their own tabs.
+3. JavaScript optimization — Minify, Delay (all scripts or external scripts only) and Defer, each with its own exclusions, plus one-click exclusions for analytics, ads, chat and your plugins.
+4. CSS optimization — Used CSS inline or as a file, and how the original CSS loads: Delay, Async, or Remove and Critical CSS with Smart CSS (Pro); selector and stylesheet exclusions.
 5. Lazy load — toggle images, iframes and videos independently; add missing dimensions; exclude first N images; class and URL exclusion.
 6. LCP preload — automatic detection with zero configuration; URL exclusion for edge cases.
 7. Prefetch pages — eagerness selection, prerender toggle, URL and CSS selector exclusions.
-8. Font optimization — font-display:swap and lazy-load font stylesheets with exclusion support.
-9. WordPress Cleanup — 15 independent toggles for emojis, embeds, XML-RPC, jQuery Migrate, version meta, RSD/WLW, shortlinks, RSS, self-pingbacks, REST API, Heartbeat, cart fragments, App Passwords, Dashicons and Block Library CSS.
-10. Purge & CDN — Cloudflare API token and zone ID with test connection button, purge strategy selection.
+8. Font optimization — Force font-display: swap, Smart Preload Fonts for the fonts at the top of each page, and Smart Lazy Load Fonts for the rest.
+9. WordPress Cleanup — 14 independent toggles for emojis, embeds, jQuery Migrate, Dashicons, Block Library CSS, cart fragments, RSD/WLW, shortlinks, self-pingbacks, RSS, XML-RPC, version meta, App Passwords and REST API.
+10. Cloudflare & CDN — Cloudflare API token, zone ID and purge strategy with Test Connection and Purge buttons, your own CDN, and the Easy Optimizer CDN (Pro).
 11. Database cleanup — task toggles with item counts, scheduled cleanup, snapshot and restore, chunked processing.
 12. Autoload health — total autoload size, per-option size breakdown, one-click autoload disable/enable with core option protection.
 13. Heartbeat & Cron — heartbeat location and frequency control, WP-Cron throttle, cron event viewer with manual run and delete.
-14. Lighthouse Fixes — eight accessibility audit toggles and two SEO audit toggles with clear Lighthouse audit descriptions.
+14. Lighthouse Fixes — ten accessibility and two SEO toggles, each named after the Lighthouse audit it fixes.
 
 == Changelog ==
+
+= 2.9.0 =
+* New: Speed Insights, a new page under Easy Optimizer. It shows your latest PageSpeed result, what makes up the score and what to fix next. With Easy Optimizer Pro, your home page and up to 4 more pages are tested on phone and desktop every week, with 12 months of history on a chart that marks plugin and theme updates and your own settings changes.
+* New: Speed Insights alerts, written as sentences you can edit: an email when the phone score drops by 5, 8 or 12 points (confirmed by a re-test first, with the change that came just before it), a test an hour or three after a plugin or theme updates, and a monthly summary.
+* New: Speed column in Posts, Pages and Products (administrators only, can be hidden in Screen Options) with a "Test speed" bulk action. Test any page in one click; with paid Pro, add it to the weekly tests.
+* New: real-visitor tracking (Easy Optimizer Pro, off by default). How fast pages load, respond and stay still for the people who actually visit, by page, country and phone or desktop, and whether you pass Core Web Vitals. No cookies, no IP addresses kept, nothing from logged-in users.
+* New: the dashboard's PageSpeed card shows the latest Speed Insights result in one line, or the drop when there is one.
+* Security: a request with a forged Host header could make the cache preload fetch a page from another server and save it in the cache folder (CVE-2026-137005, reported through Wordfence). The preload, the page cache and minified file addresses now accept only this site's own hosts. Cache folders written for other hosts are deleted on update.
+* Security: preload signatures change with every update, so a signature seen on an older version no longer works.
+* Security: the debug log file has an unguessable name and its folder can't be listed, on any web server. The old `debug.log` is moved into it on update.
+* Security: a page is not cached when it repeats a Host header that isn't this site's, so a theme or plugin that prints that header can't plant it for other visitors.
+* Changed: an extra domain that serves the same single site (one per language, for example) is no longer mixed into the main domain's cache. Its pages are not cached until the domain is added with the `easyopt_cache_known_hosts` filter. Multisite domains are recognised automatically.
+* Changed: Cloud Optimization is now called Easy Optimizer Pro. Its tab was redesigned: one card for where your account stands, then what Pro measured on your site, then each feature with what the free plugin does and what Pro adds.
+* Changed: the bar above each tab now follows your Pro account (trial days left, active, ended) and is not shown on sites that never connected. The "Unlock the edge" card on the dashboard is gone.
+* New: when a speed test leaves mobile under 90, the result shows one Pro suggestion, with "Not now" to hide it for 30 days. It never shows next to the review request.
+* New: Smart CSS. With Easy Optimizer Pro, each page is opened in a real browser, scrolled to the bottom and clicked, so the CSS that menus, sliders and popups add is found too. Choose Remove (only the used CSS loads; the original CSS files are removed) or Critical CSS (the first screen's CSS loads first; the original files load in the background). A trial renders up to 100 pages a month and a plan up to 1,000 per site; pages past that use the server version.
+* New: when the trial starts, your mobile PageSpeed score is measured before Easy Optimizer Pro switches on, so the before and after scores compare like with like.
+* New: the trial emails quote your site's own mobile score before and after Easy Optimizer Pro. The plugin sends those two numbers with its regular Cloud usage check, and nothing else about your pages.
+* New: start the free Easy Optimizer Pro trial and the site connects itself. You no longer copy the license key out of the trial email; the paste box stays for when that can't work.
+* New: a site gets one free trial. A second trial for the same site, under a new email address, is refused; choose a plan to keep Easy Optimizer Pro on.
+* New: with usage sharing on, the trial steps are counted too: Cloud page seen, Try It Free pressed, trial started and plan bought. Nothing is sent without your opt-in.
+* Fixed: "Regenerate Elementor CSS" stopped with an error when Elementor background images and image optimization were both on.
+* Fixed: Used CSS was not rebuilt when Easy Optimizer Pro was connected or its address changed, so it could keep image addresses from before.
+* Fixed: on WordPress.com, the page cache stopped WordPress.com's own cache from keeping pages, so every visit rebuilt the page. There, Easy Optimizer now optimizes each page and WordPress.com caches the optimized copy.
+* Fixed: on servers that answer the warm-up's one-byte request, three pages that simply weren't cached could pause on-visit optimization for every visitor for up to 12 hours. A page now counts as blank only if it comes back empty twice in full, and the Page Cache tab shows when on-visit optimization is paused.
+* Fixed: images uploaded in the block editor were not optimized automatically, and on WordPress 7.2 neither were Media Library uploads in Chrome and Edge, which now make the image sizes in the browser. They are now optimized once WordPress has saved every size. Block editor uploads processed on the server (Firefox, Safari) also follow your image quality and size settings now.
+* Fixed: PHP 8.5 deprecation notices for `imagedestroy()` and `curl_close()`, and PHP 8.4 notices from the bundled Predis Redis client (updated to 2.4.0).
+* Fixed: with a currency or language switcher that uses a cookie (CURCY, WooCommerce Multilingual, Aelia, WOOCS, Polylang), the page cache could save one currency's prices into the page every visitor gets, so a few hours after a clear shoppers saw the wrong currency. Each currency now has its own cached copy, a browser that switches currency no longer keeps the old page, and these pages are no longer stored by a CDN.
+* Fixed: a full cache clear deleted the Redis connection settings, so the object cache went back to the defaults (no password, `easyopt_` prefix) and said Redis needs a password. Clearing the cache now keeps them, and if the file goes missing it is rewritten from your saved settings.
+* Fixed: while Redis was down, transients and locks were lost after every request. They are now kept in the database until Redis is back.
+* New: Lazy Load CSS Background Images now also covers background images in your theme's and plugins' stylesheet files. Easy Optimizer serves a copy of each file with its backgrounds deferred; the original file is never changed.
+* New: "Longer-lasting visitor nonces" (Cache tab, off by default) keeps nonce-protected buttons, such as Add to wishlist, working on older cached pages. Only affects logged-out visitors.
+* New: Re-render Used CSS (Smart CSS) renders every page again; switching theme does the same.
+* New: when Easy Optimizer switched a feature off because another plugin already did that job, and that plugin no longer does, the Compatibility card says so with a "Turn it back on" button.
+* New: Easy Optimizer Pro and trial sites can run 10 speed tests a day per site.
+* Changed: the CSS tab sets how the original CSS loads with four cards: Delay, Async, Remove and Critical CSS (the last two with Smart CSS). The JavaScript tab runs Minify, Delay and Defer in that order, and Defer has its own Exclude jQuery, file and page lists. Iframes and videos have their own lazy load exclude list.
+* Changed: on new installs, Delay JavaScript no longer keeps jQuery out by default (Defer still does). Updated sites keep their setting.
+* Changed: Defer JavaScript skips pages that are never cached (cart, checkout and your Never Cache URLs), and its Exclude jQuery keeps only jQuery and jQuery Migrate; other jQuery plugins are deferred.
+* Changed: on a Pro site, the dashboard speed card runs and shows the same tests as Speed Insights, with one daily count, and shows Total Blocking Time.
+* Changed: Smart CSS in Remove mode also folds the page's inline styles into the Used CSS and drops fonts and font subsets the page never shows. Critical CSS is always inline, with a fallback for browsers without JavaScript. Clear Used CSS now clears the page cache too.
+* Changed: a WooCommerce stock quantity change clears only the product page. A product going in or out of stock, or a sale starting or ending, still clears its listings.
+* Changed: a new setup wizard, and a redesigned Easy Optimizer Pro window with the price, guarantee and plans on one screen.
+* Fixed: icon fonts showed as garbled characters behind some firewalls and caches (Sucuri, LiteSpeed), because the Used CSS pushed the page's character set too far down. The character set now always comes first.
+* Fixed: a Google Fonts stylesheet written as `//fonts.googleapis.com` stayed render-blocking with Remove.
+* Fixed: Font Display Swap could be missing from Used CSS served as a file, so icon fonts still blocked text.
+* Fixed: with a CDN, the preload for a background-image hero named your site's address instead of the CDN address the CSS loads, and another image the theme marked top priority kept that priority.
+* Fixed: Delay JavaScript added a second preconnect for a host the page already preconnected to.
+* Fixed: with WordPress Cleanup › Emojis on, emoji in wp-admin showed as broken images.
+* Removed: the FluxCDN image service from Easy Optimizer 2.5 (every licence for it has ended), with its settings, connection screen and notices. Its stored keys are deleted on update. Image delivery is Easy Optimizer Pro only.
+* Removed: connecting with the old free account key (starts with `fpfree_`). Easy Optimizer Pro connects with a license key, from a trial or a purchase. A site still connected with an account key goes back to its own images; connect a license key to continue.
 
 = 2.8.2 =
 * Fixed: Remove Unused CSS rebuilt the Used CSS for a whole post type again and again on sites where every post carries its own class or id, such as `post-123`. A class or id that no stylesheet mentions no longer starts a rebuild.
@@ -427,6 +490,9 @@ Full release notes for 2.7.5 and older are in the [2.7.5 readme](https://plugins
 
 == Upgrade Notice ==
 
+= 2.9.0 =
+Security fix (CVE-2026-137005, cache preload Host header); please update. New Smart CSS renders pages in a real browser. Without Easy Optimizer Pro, original CSS files are delayed or loaded async (Remove is Pro). The trial connects the site by itself; old FluxCDN and free account keys are removed.
+
 = 2.8.2 =
 Fixes from a full audit: Used CSS no longer rebuilds over and over on large sites or runs out of memory, Delay and Defer cannot blank a very large page, image dimensions keep the image's shape, exclude lists accept wildcards, and Disconnect restores the settings Cloud switched on.
 
@@ -434,7 +500,7 @@ Fixes from a full audit: Used CSS no longer rebuilds over and over on large site
 Faster main-image loading: the image preload now sits above the Used CSS and names the file the image really loads, only one image per device is top priority, unused animations are left out of the Used CSS, and Add Missing Image Dimensions now covers the main image and Cloud images.
 
 = 2.8.0 =
-A shorter admin layout with each section's pages as tabs. Delay and Defer JavaScript can run together with separate exclusion lists (your settings carry over), plus one-click exclusions, a URL Inspector, YouTube preview images, CSS background lazy loading, your own CDN with a safety net, and WP-CLI commands. Credentials are no longer autoloaded or sent to the browser.
+A shorter admin layout with tabs. Delay and Defer JavaScript can run together with separate exclusion lists, plus one-click exclusions, a URL Inspector, YouTube preview images, lazy CSS backgrounds, your own CDN and WP-CLI commands. Credentials are no longer autoloaded or sent to the browser.
 
 = 2.7.5 =
 Independent Analytics counts visitors again with "Limit REST API to Logged-in Users" or Delay JavaScript turned on.

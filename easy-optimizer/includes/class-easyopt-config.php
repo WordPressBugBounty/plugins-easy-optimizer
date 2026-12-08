@@ -64,12 +64,9 @@ class EasyOpt_Config {
         return array(
             'easyopt_cloud_key',
             'easyopt_cloud_salt',
-            'easyopt_cloud_token',
             'easyopt_cloud_license_key',
             'easyopt_cf_api_token',
             'easyopt_oc_password',
-            'easyopt_fluxcdn_api_key',
-            'easyopt_fluxcdn_license_key',
             'easyopt_psi_api_key',
         );
     }
@@ -89,11 +86,7 @@ class EasyOpt_Config {
             if ( '' === $v || ! self::is_secret_key( $k ) ) {
                 continue;
             }
-            if ( 'easyopt_fluxcdn_api_key' === $k && false !== strpos( $v, '.' ) ) {
-                // fpcdn_{account}.{key}.{salt} — the account part is not
-                // secret and the legacy panel displays it.
-                $out[ $k ] = substr( $v, 0, (int) strpos( $v, '.' ) ) . '.…' . substr( $v, -4 );
-            } elseif ( 'easyopt_oc_password' === $k || strlen( $v ) < 12 ) {
+            if ( 'easyopt_oc_password' === $k || strlen( $v ) < 12 ) {
                 $out[ $k ] = '••••';
             } else {
                 $out[ $k ] = '••••' . substr( $v, -4 );
@@ -139,7 +132,10 @@ class EasyOpt_Config {
         // already exists and only the keys added in 2.8.0 are still in the
         // blob. A value already in the store wins over a stale blob copy.
         $legacy  = self::raw_settings();
-        $moved   = is_array( $store ) ? $store : array();
+        // (2.8.2) Only listed credentials stay. Drops what retired services
+        // left in the store (the v2.5 FluxCDN key and licence, the Free
+        // Plan's token) and keeps it from coming back through this memo.
+        $moved   = is_array( $store ) ? array_intersect_key( $store, array_flip( self::secret_keys() ) ) : array();
         $residue = $legacy;
         foreach ( self::secret_keys() as $k ) {
             if ( ! isset( $moved[ $k ] ) && isset( $legacy[ $k ] ) && '' !== (string) $legacy[ $k ] ) {
@@ -529,6 +525,44 @@ class EasyOpt_Config {
         if ( isset( $raw['easyopt_delay_js_method'] ) && 'defer' === $raw['easyopt_delay_js_method'] ) {
             self::update_many( array( 'easyopt_delay_js_method' => 'defer' ) );
         }
+    }
+
+    /**
+     * (2.9.0) One-time: Defer got its own Exclude jQuery and Exclude URLs,
+     * and lazy load its own iframes-and-videos list. Each starts from the
+     * shared value it used to read, so an update changes nothing. Run from
+     * easyopt_finalize_install(); a value already stored is left alone.
+     */
+    public static function migrate_split_settings() {
+        $raw     = self::raw_settings();
+        $changes = array();
+        foreach ( array(
+            'easyopt_defer_js_exclude_jquery' => 'easyopt_delay_js_exclude_jquery',
+            'easyopt_defer_js_exclude_urls'   => 'easyopt_delay_js_exclude_urls',
+            'easyopt_lazyload_exclude_frames' => 'easyopt_lazyload_exclude',
+        ) as $new => $old ) {
+            if ( ! array_key_exists( $new, $raw ) && array_key_exists( $old, $raw ) ) {
+                $changes[ $new ] = $raw[ $old ];
+            }
+        }
+        if ( $changes ) {
+            self::update_many( $changes );
+        }
+    }
+
+    /**
+     * (2.9.0) One-time, on update only: Delay's Exclude jQuery used to
+     * default to on and now defaults to off. A site that never saved it was
+     * running with it on, so store that, and the update changes nothing.
+     * A fresh install gets the new default.
+     *
+     * @param bool $is_update True when an older version was installed.
+     */
+    public static function migrate_delay_jquery_default( $is_update ) {
+        if ( ! $is_update || array_key_exists( 'easyopt_delay_js_exclude_jquery', self::raw_settings() ) ) {
+            return;
+        }
+        self::update_many( array( 'easyopt_delay_js_exclude_jquery' => 1 ) );
     }
 
     /** (2.8.0) Is the Delay JS engine on? Honours a not-yet-migrated method = defer. */

@@ -31,11 +31,37 @@ class EasyOpt_Object_Cache_Manager {
 
     /** Boot — light. Heavy work happens on save/activation, not per request. */
     public static function init() {
+        self::maybe_restore_config();
+
         // (2.5.4 / perf #5) The only hook is an admin notice.
         if ( ! is_admin() ) {
             return;
         }
         add_action( 'admin_notices', array( __CLASS__, 'maybe_admin_notice' ) );
+    }
+
+    /**
+     * (2.9.0) Put the Redis settings file back when something deleted it.
+     *
+     * The drop-in reads its connection from that file. Full cache clears no
+     * longer delete it, but a host's "purge all", another cache plugin or a
+     * hand-cleaned wp-content/cache still can, and saving the same password
+     * again changes no setting, so nothing rewrote it ("Redis needs a
+     * password" until the key was removed and pasted back). One file_exists()
+     * per request when the object cache is on; the rest only runs when the
+     * file is gone.
+     *
+     * @return bool True when the file was rewritten.
+     */
+    public static function maybe_restore_config() {
+        if ( ! self::is_enabled() || file_exists( self::config_path() ) || ! self::dropin_is_ours() ) {
+            return false;
+        }
+        $ok = self::write_config();
+        if ( $ok && class_exists( 'EasyOpt_Debug_Log' ) ) {
+            EasyOpt_Debug_Log::warn( 'objectcache', 'The Redis settings file was missing and has been rewritten from the saved settings.' );
+        }
+        return $ok;
     }
 
     /* ── Paths ───────────────────────────────────────────────────────── */
@@ -343,6 +369,11 @@ class EasyOpt_Object_Cache_Manager {
         $ours_live = $wp_object_cache instanceof EasyOpt_Object_Cache;
 
         if ( $ours_live ) {
+            // (2.9.0) With Redis down our drop-in clears WordPress's
+            // external-cache flag (so transients stay in the database), which
+            // made using_ext false and the panel read "Not active". The
+            // drop-in is still the live cache: "On — Redis not connected".
+            $status['active']    = true;
             $status['client']    = $wp_object_cache->client;
             $status['connected'] = (bool) $wp_object_cache->redis_connected;
             $status['hits']      = (int) $wp_object_cache->cache_hits;

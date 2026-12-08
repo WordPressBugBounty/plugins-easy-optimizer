@@ -2,12 +2,8 @@
 /**
  * FluxPress Adaptive Images — v3 cloud client.
  *
- * NEW CLASS, ADDED ALONGSIDE EasyOpt_CDN. Nothing in EasyOpt_CDN is removed
- * or changed except one three-line delegation at the top of
- * modify_content_with_cdn() (see PATCH-NOTES.md) — per constraint §8.1,
- * features are collapsed or re-labelled, never deleted. A site already
- * connected to the v2.5 per-zone service keeps working exactly as before;
- * this class only acts once a v3 account exists.
+ * (2.8.2) The only image CDN client. The v2.5 per-zone service it was built
+ * alongside is retired and EasyOpt_CDN is now a thin bridge into this class.
  *
  * ─────────────────────────────────────────────────────────────────────────
  * WHAT IS DIFFERENT FROM EasyOpt_CDN
@@ -19,19 +15,17 @@
  *               (probe_state, warming, ssl_pending, reprobe) is gone —
  *               delivery starts the moment connect returns.
  *
- *   FREE tier   The plugin holds NO signing key. It asks the server for a
- *               bounded batch of pre-signed URLs and substitutes them.
- *               There is nothing in wp_options to extract, so a
- *               scope-limited free tier is actually enforceable.
- *
- *   PAID tier   Signs locally, exactly as v2.5 did. Metered by bytes, so
+ *   Signing     Local, with the key material /connect returns for a
+ *               Freemius licence (trial or paid). Metered by bytes, so
  *               there is no scope for a local key to circumvent, and a
  *               10,000-image site cannot round-trip on every render.
+ *               (2.8.2) The Free Plan's token + server-signed URL map is
+ *               gone with the Free Plan.
  *
  * ─────────────────────────────────────────────────────────────────────────
  * THE DEGRADATION CONTRACT IS UNCHANGED AND NON-NEGOTIABLE
  *
- * If anything here fails — no map, stale map, quota exhausted, server
+ * If anything here fails — no key, quota exhausted, server
  * unreachable, malformed response — every affected image falls back to its
  * original URL. The site is perfect, just unoptimized. There is no path
  * through this file that can emit a URL we are not confident resolves.
@@ -48,11 +42,8 @@ class EasyOpt_CDN_Cloud {
 	/** Control plane. */
 	const API = 'https://fluxpress.io/wp-json/fluxcdn/v3/';
 
-	/** Signed-URL map for free accounts. Data, not configuration. */
-	const MAP_OPTION = 'easyopt_cloud_map';
-
-	/** Widths requested for free accounts, matching common WP srcset sizes. */
-	const FREE_WIDTHS = array( 480, 768, 1024, 1600, 2560 );
+	/** Widths offered in a generated srcset, matching common WP srcset sizes. */
+	const SRCSET_WIDTHS = array( 480, 768, 1024, 1600, 2560 );
 
 	/* ─────────────────────────────────────────────
 	 *  Identity and state
@@ -78,10 +69,6 @@ class EasyOpt_CDN_Cloud {
 		return (string) EasyOpt_Config::get( 'cloud_account', '' );
 	}
 
-	public static function token() {
-		return (string) EasyOpt_Config::get( 'cloud_token', '' );
-	}
-
 	public static function plan() {
 		$p = (string) EasyOpt_Config::get( 'cloud_plan', '' );
 		// 'trial' is the default for a connected Account with no stored plan:
@@ -91,21 +78,29 @@ class EasyOpt_CDN_Cloud {
 	}
 
 	/**
-	 * Unpaid Account: Free Trial, or a grandfathered Free Plan row.
-	 *
-	 * This gates a MECHANISM, not a price. Unpaid Accounts never hold key
-	 * material — they ask the service for a bounded batch of already-signed
-	 * URLs — and that is true of a Trial exactly as it was of the Free Plan.
-	 * Every call site below means "unpaid", which is why the old is_free()
-	 * name had to go: a Trial is not free, it is temporary.
+	 * Unpaid Account: the 'trial' plan. (2.8.2) Only rows left from the
+	 * retired token signup carry it; a Freemius trial is stored under its
+	 * paid plan name. Such a row holds no key material, so is_connected()
+	 * is false for it.
 	 */
 	public static function is_unpaid() {
-		return in_array( self::plan(), array( 'trial', 'free' ), true );
+		return 'trial' === self::plan();
 	}
 
-	/** @deprecated 2.7.0 Use is_unpaid(). Kept so nothing external breaks. */
-	public static function is_free() {
-		return self::is_unpaid();
+	/**
+	 * (2.9.0) Report, once, the first time this site is on a paid plan: the
+	 * last step of the Cloud funnel, which nothing sent before. A Freemius
+	 * trial carries its paid plan name, so its end date is what tells the two
+	 * apart.
+	 */
+	public static function note_paid( $plan, $trial_ends_at ) {
+		if ( '' === (string) $plan || 'trial' === $plan || (int) $trial_ends_at > 0 || get_option( 'easyopt_cloud_paid_seen' ) ) {
+			return;
+		}
+		update_option( 'easyopt_cloud_paid_seen', time(), false );
+		if ( class_exists( 'EasyOpt_Tracker' ) ) {
+			EasyOpt_Tracker::send( 'upgraded', array( 'plan' => sanitize_key( (string) $plan ) ) );
+		}
 	}
 
 	/** Is this Account inside a Free Trial (as opposed to a legacy Free Plan)? */
@@ -146,16 +141,15 @@ class EasyOpt_CDN_Cloud {
 		if ( '' !== $fp && EasyOpt_CDN::norm_site( $fp ) !== EasyOpt_CDN::norm_site( get_site_url() ) ) {
 			return false;
 		}
-		// Free needs a token (it cannot sign); paid needs key material.
-		return self::is_unpaid()
-			? '' !== self::token()
-			: ( '' !== (string) EasyOpt_Config::get( 'cloud_key', '' ) );
+		// Signing needs key material. (2.8.2) A token-only connection from the
+		// retired Free Plan is not connected any more.
+		return '' !== (string) EasyOpt_Config::get( 'cloud_key', '' );
 	}
 
 	/**
 	 * Delivery gate.
 	 *
-	 * Deliberately much simpler than EasyOpt_CDN::is_delivering(): there is
+	 * Deliberately much simpler than the retired v2.5 CDN's gate: there is
 	 * no probe_state to consult because there is no per-tenant certificate
 	 * to wait for. Constraint §8.8 conditioned the probe gate explicitly on
 	 * per-tenant zones existing — under a shared endpoint the TLS handshake
@@ -320,109 +314,6 @@ class EasyOpt_CDN_Cloud {
 		return $url;
 	}
 
-	/* ─────────────────────────────────────────────
-	 *  Free-tier signed map
-	 * ───────────────────────────────────────────── */
-
-	/**
-	 * The cached map: origin URL → [ width => signed URL ].
-	 *
-	 * Stored as a standalone non-autoloaded option rather than a setting:
-	 * it is derived data with a TTL, it can be several KB, and it must
-	 * never ride along in EasyOpt_Config::get_all() on every admin render.
-	 */
-	public static function map() {
-		$m = get_option( self::MAP_OPTION );
-		return ( is_array( $m ) && isset( $m['urls'] ) && is_array( $m['urls'] ) ) ? $m : array( 'urls' => array(), 'at' => 0, 'ttl' => 0 );
-	}
-
-	public static function map_is_stale() {
-		$m = self::map();
-		return ( time() - (int) $m['at'] ) > max( 600, (int) $m['ttl'] );
-	}
-
-	/**
-	 * Look a URL up in the map, choosing the smallest signed width that
-	 * still covers the requested display width.
-	 *
-	 * A miss returns '' and the caller leaves the original URL in place —
-	 * that is the degradation contract, and it is why an incomplete map is
-	 * harmless rather than broken.
-	 */
-	public static function map_lookup( $origin_url, $width = 0 ) {
-		$m = self::map();
-		$origin_url = self::absolutize( $origin_url );
-		if ( ! isset( $m['urls'][ $origin_url ] ) ) {
-			return '';
-		}
-		$variants = $m['urls'][ $origin_url ];
-		if ( ! is_array( $variants ) || empty( $variants ) ) {
-			return '';
-		}
-		// NO WIDTH HINT MEANS FULL SIZE, NOT SMALLEST.
-		//
-		// A plain <img src> with no srcset descriptor gives us nothing to
-		// size from. The first version treated that as "any width qualifies"
-		// and then picked the narrowest — so a full-bleed slider image came
-		// back as rs:fit:480, visibly soft. Fall back to the configured cap
-		// instead, which is what the user set it for.
-		//
-		// Requesting more than the original has costs nothing: imgproxy runs
-		// with enlargement off, so rs:fit:2560 on a 700px file returns 700px.
-		$want = (int) $width;
-		if ( $want <= 0 ) {
-			$want = max( 0, min( 4096, (int) EasyOpt_Config::get( 'fluxcdn_max_width', 2560 ) ) );
-		}
-
-		$best  = '';
-		$bestw = PHP_INT_MAX;
-		foreach ( $variants as $w => $url ) {
-			$w = (int) $w;
-			// 0 means "uncapped"; only use it if nothing narrower fits.
-			if ( 0 === $w ) {
-				if ( '' === $best ) {
-					$best = $url;
-				}
-				continue;
-			}
-			if ( $want <= 0 || $w >= $want ) {
-				if ( $w < $bestw ) {
-					$bestw = $w;
-					$best  = $url;
-				}
-			}
-		}
-		if ( '' === $best ) {
-			// Requested wider than anything we signed — take the widest.
-			$maxw = 0;
-			foreach ( $variants as $w => $url ) {
-				if ( (int) $w >= $maxw ) {
-					$maxw = (int) $w;
-					$best = $url;
-				}
-			}
-		}
-		return (string) $best;
-	}
-
-	/**
-	 * Exact-width variant from the free-tier map.
-	 *
-	 * map_lookup() deliberately picks the nearest width at or above what was
-	 * asked for, which is right when substituting a single src. Building a
-	 * srcset needs the opposite: the URL for EXACTLY this width, because the
-	 * descriptor we print next to it must be true.
-	 */
-	private static function map_variant( $origin_url, $width ) {
-		$m = self::map();
-		$origin_url = self::absolutize( $origin_url );
-		if ( ! isset( $m['urls'][ $origin_url ] ) || ! is_array( $m['urls'][ $origin_url ] ) ) {
-			return '';
-		}
-		$k = (string) (int) $width;
-		return isset( $m['urls'][ $origin_url ][ $k ] ) ? (string) $m['urls'][ $origin_url ][ $k ] : '';
-	}
-
 	/**
 	 * Build a responsive srcset for one source image.
 	 *
@@ -443,8 +334,7 @@ class EasyOpt_CDN_Cloud {
 	 *    runs with enlargement off, so a "2560w" candidate for a 1254px
 	 *    original would deliver 1254px under a false label and the browser
 	 *    would size its choice on a number that is not true.
-	 * 2. Only emit widths we can actually produce — for a free account that
-	 *    is the signed set, nothing else.
+	 * 2. Only emit widths we can actually produce.
 	 *
 	 * `sizes` is deliberately left alone. It describes page layout, which we
 	 * cannot see from here; guessing at it could make the choice worse than
@@ -467,12 +357,7 @@ class EasyOpt_CDN_Cloud {
 		// The file's own width is the most useful top candidate: it is the
 		// largest size that is real. Without it a 746px original produced
 		// only one usable rung (480) and was left alone entirely.
-		//
-		// A free account can only offer widths it has already had signed, so
-		// map_variant() returns '' for this one and it is quietly dropped —
-		// which is exactly the "paid sizes every candidate exactly" line the
-		// panel promises. Paid signs it on demand.
-		$ladder = self::FREE_WIDTHS;
+		$ladder = self::SRCSET_WIDTHS;
 		if ( $intrinsic > 0 && ! in_array( $intrinsic, $ladder, true ) ) {
 			$ladder[] = $intrinsic;
 		}
@@ -485,7 +370,7 @@ class EasyOpt_CDN_Cloud {
 			if ( $intrinsic > 0 && $w > $intrinsic ) {
 				continue;
 			}
-			$url = self::is_unpaid() ? self::map_variant( $origin_url, $w ) : self::sign( $origin_url, $w );
+			$url = self::sign( $origin_url, $w );
 			if ( '' !== $url ) {
 				$out[ $w ] = esc_url_raw( $url ) . ' ' . $w . 'w';
 			}
@@ -500,69 +385,9 @@ class EasyOpt_CDN_Cloud {
 	}
 
 	/**
-	 * Ask the server to sign this site's images.
-	 *
-	 * Called from admin/cron only — never from a front-end render, per
-	 * constraint §8.10. A visitor hitting a cold map simply sees original
-	 * images until the next admin page load or cron tick refreshes it.
-	 *
-	 * @param string[] $origins Full-size original URLs.
-	 */
-	public static function map_refresh( array $origins ) {
-		if ( ! self::is_connected() || ! self::is_unpaid() ) {
-			return false;
-		}
-		$origins = array_values( array_unique( array_filter( array_map( array( __CLASS__, 'absolutize' ), $origins ) ) ) );
-		if ( empty( $origins ) ) {
-			return false;
-		}
-		$resp = self::post(
-			'sign',
-			array(
-				'token'     => self::token(),
-				'urls'      => array_slice( $origins, 0, 200 ),
-				'widths'    => self::FREE_WIDTHS,
-				'quality'   => (int) EasyOpt_Config::get( 'fluxcdn_quality', 0 ),
-				'format'    => (string) EasyOpt_Config::get( 'fluxcdn_format', 'auto' ),
-			),
-			20
-		);
-		if ( ! $resp || empty( $resp['ok'] ) ) {
-			// Keep the previous map. Replacing a working map with nothing
-			// because the server hiccuped would un-optimize a live site.
-			return false;
-		}
-
-		$urls = ( isset( $resp['urls'] ) && is_array( $resp['urls'] ) ) ? $resp['urls'] : array();
-		update_option(
-			self::MAP_OPTION,
-			array(
-				'urls'    => $urls,
-				'skipped' => isset( $resp['skipped'] ) && is_array( $resp['skipped'] ) ? $resp['skipped'] : array(),
-				'at'      => time(),
-				'ttl'     => isset( $resp['ttl'] ) ? (int) $resp['ttl'] : HOUR_IN_SECONDS,
-			),
-			false
-		);
-		EasyOpt_Config::set( 'easyopt_cloud_active', ! empty( $resp['active'] ) ? 1 : 0 );
-		EasyOpt_Config::set( 'easyopt_cloud_images_used', (int) ( $resp['images_used'] ?? 0 ) );
-		EasyOpt_Config::set( 'easyopt_cloud_image_cap', (int) ( $resp['image_cap'] ?? 0 ) );
-
-		// A newly-populated map means generated CSS and cached pages still
-		// hold origin URLs — clear them so pages regenerate optimized.
-		if ( $urls ) {
-			self::flush_generated();
-		}
-		return true;
-	}
-
-	/**
-	 * Collect full-size original image URLs from this site's own content.
-	 *
-	 * Full-size only, on purpose: srcset candidates are separate files, so
-	 * signing each would count each against the free image cap and one
-	 * photo would consume five of fifty. The server returns several widths
-	 * per original instead, and the cap counts the original once.
+	 * Collect full-size original image URLs from this site's own content,
+	 * homepage first. (2.8.2) Fed the retired Free Plan's signed map; now
+	 * only the Analyzer's sample uses it (EasyOpt_REST_Cloud::analyze()).
 	 */
 	public static function collect_originals( $limit = 60 ) {
 		$out = array();
@@ -664,9 +489,7 @@ class EasyOpt_CDN_Cloud {
 		if ( ! EasyOpt_CDN::same_host( $origin_url ) ) {
 			return '';
 		}
-		return self::is_unpaid()
-			? self::map_lookup( $origin_url, $width )
-			: self::sign( $origin_url, $width );
+		return self::sign( $origin_url, $width );
 	}
 
 	/* ─────────────────────────────────────────────
@@ -678,7 +501,7 @@ class EasyOpt_CDN_Cloud {
 	 *
 	 * Structurally the same passes EasyOpt_CDN uses — <img src/srcset>,
 	 * <source srcset>, CSS background-image, data-bg — with two differences:
-	 * URLs come from cdn_url() so free and paid share one path, and a miss
+	 * URLs come from cdn_url(), and a miss
 	 * is a no-op rather than an error.
 	 */
 	public static function rewrite( $html ) {
@@ -916,13 +739,20 @@ class EasyOpt_CDN_Cloud {
 	 * ───────────────────────────────────────────── */
 
 	/**
-	 * Admin/cron upkeep: refresh usage, and re-sign when the map is stale.
+	 * Admin/cron upkeep: refresh usage.
 	 *
 	 * Never runs on a front-end render (§8.10). Throttled so a busy admin
 	 * session does not hammer the control plane.
 	 */
 	public static function maintain() {
 		if ( ! self::is_connected() ) {
+			// (2.9.0) Disconnected, revoked, or a copy at another address: the
+			// hourly Speed Insights sync no longer runs, so it can't switch
+			// real-visitor tracking off. Do it here (hourly cron runs while
+			// disconnected too). Nothing to do when it is already off.
+			if ( ( is_admin() || wp_doing_cron() ) && class_exists( 'EasyOpt_RUM' ) ) {
+				EasyOpt_RUM::set( '', '' );
+			}
 			return;
 		}
 		if ( ! is_admin() && ! wp_doing_cron() ) {
@@ -939,8 +769,9 @@ class EasyOpt_CDN_Cloud {
 
 		self::usage( true );
 
-		if ( self::is_unpaid() && self::map_is_stale() ) {
-			self::map_refresh( self::collect_originals() );
+		// (2.9.0) Speed Report: pages, alert settings and site changes, hourly.
+		if ( class_exists( 'EasyOpt_Speed_Report' ) ) {
+			EasyOpt_Speed_Report::maybe_sync();
 		}
 	}
 
@@ -976,21 +807,18 @@ class EasyOpt_CDN_Cloud {
 		if ( ! $force && ! is_admin() && ! wp_doing_cron() ) {
 			return is_array( $t ) ? $t : null; // §8.10
 		}
-		$body = array( 'site' => esc_url_raw( get_site_url() ) );
-		if ( self::is_unpaid() ) {
-			$body['token'] = self::token();
-		} else {
-			$body['license_key'] = (string) EasyOpt_Config::get( 'cloud_license_key', '' );
+		$body = array(
+			'site'        => esc_url_raw( get_site_url() ),
+			'license_key' => (string) EasyOpt_Config::get( 'cloud_license_key', '' ),
+		);
+		// (2.9.0) The trial mails quote the site's own mobile score before and
+		// after Cloud. Scores only; -1 when not measured.
+		if ( class_exists( '\\EasyOpt\\Psi\\Client' ) ) {
+			$s = \EasyOpt\Psi\Client::cloud_scores();
+			$body['score_before'] = isset( $s['before']['mobile'] ) ? (int) $s['before']['mobile'] : -1;
+			$body['score_after']  = isset( $s['after']['mobile'] ) ? (int) $s['after']['mobile'] : -1;
 		}
 		$r = self::post( 'usage', $body, 10 );
-		// (2.7.4) A Trial upgraded from the panel: the service retired this
-		// site's token and holds the new licence for it to pick up. Runs from
-		// the panel's post-checkout poll and from the 10-minute maintenance
-		// check alike, so closing the checkout tab early loses nothing.
-		if ( is_array( $r ) && 'claim_pending' === (string) ( $r['code'] ?? '' )
-			&& class_exists( 'EasyOpt_REST_Cloud' ) && EasyOpt_REST_Cloud::claim_upgrade() ) {
-			return self::usage( true );
-		}
 		if ( ! $r || empty( $r['ok'] ) ) {
 			return is_array( $t ) ? $t : null;
 		}
@@ -1043,21 +871,17 @@ class EasyOpt_CDN_Cloud {
 		EasyOpt_Config::set( 'easyopt_cloud_active', $out['active'] ? 1 : 0 );
 		if ( '' !== $out['plan'] ) {
 			EasyOpt_Config::set( 'easyopt_cloud_plan', $out['plan'] );
+			self::note_paid( $out['plan'], $out['trial_ends_at'] );
 		}
 
 		// Pick up an ENDPOINT change from the server — e.g. an account whose
 		// zone moved (free ↔ trial ↔ paid). Without this the plugin keeps
 		// signing and serving URLs for the OLD zone, which the edge guard then
 		// 302s as 'wrong-zone' — the free-cdn redirect bug. On a real change we
-		// re-point, re-sign the free map on the new endpoint, and flush whatever
-		// still has the old URLs baked in. usage() is gated to admin/cron, so
-		// the heavy re-sign stays off the front-end path and fires once.
+		// re-point and flush whatever still has the old URLs baked in.
 		$new_ep = isset( $r['endpoint'] ) ? untrailingslashit( esc_url_raw( (string) $r['endpoint'] ) ) : '';
 		if ( '' !== $new_ep && $new_ep !== self::endpoint() ) {
 			EasyOpt_Config::set( 'easyopt_cloud_endpoint', $new_ep );
-			if ( self::is_unpaid() ) {
-				self::map_refresh( self::collect_originals() );
-			}
 			self::flush_generated();
 		}
 		return $out;
@@ -1091,21 +915,18 @@ class EasyOpt_CDN_Cloud {
 	/** Disconnect: release the site, wipe local state, restore origins. */
 	public static function disconnect() {
 		if ( self::is_connected() ) {
-			$body = array( 'site' => esc_url_raw( get_site_url() ) );
-			if ( self::is_unpaid() ) {
-				$body['token'] = self::token();
-			} else {
-				$body['license_key'] = (string) EasyOpt_Config::get( 'cloud_license_key', '' );
+			self::post( 'disconnect', array(
+				'site'          => esc_url_raw( get_site_url() ),
+				'license_key'   => (string) EasyOpt_Config::get( 'cloud_license_key', '' ),
 				// (2.6.1) Proves this site owns the seat it is releasing. The
 				// server refuses to drop a host from a multi-site licence
 				// without it.
-				$body['activation_id'] = (string) EasyOpt_Config::get( 'cloud_activation_id', '' );
-			}
-			self::post( 'disconnect', $body, 10 );
+				'activation_id' => (string) EasyOpt_Config::get( 'cloud_activation_id', '' ),
+			), 10 );
 		}
 		// (2.7.4) One save instead of ten, each with its own coordinator pass.
 		$wipe = array( 'easyopt_cloud_active' => 0 );
-		foreach ( array( 'cloud_account', 'cloud_token', 'cloud_endpoint', 'cloud_plan', 'cloud_key', 'cloud_salt', 'cloud_license_key', 'cloud_fingerprint', 'cloud_activation_id' ) as $k ) {
+		foreach ( array( 'cloud_account', 'cloud_endpoint', 'cloud_plan', 'cloud_key', 'cloud_salt', 'cloud_license_key', 'cloud_fingerprint', 'cloud_activation_id' ) as $k ) {
 			$wipe[ 'easyopt_' . $k ] = '';
 		}
 		// (2.8.2) Put back what connect changed. Only a setting that is still
@@ -1118,9 +939,14 @@ class EasyOpt_CDN_Cloud {
 		}
 		delete_option( self::FORCED_OPTION );
 		EasyOpt_Config::update_many( $wipe );
-		delete_option( self::MAP_OPTION );
 		delete_transient( 'easyopt_cloud_usage' );
 		delete_transient( 'easyopt_cloud_maint' );
+		// (2.9.0) Real-visitor tracking stops with Pro. Kept empty, not deleted
+		// (see EasyOpt_RUM::set()); flush_generated() clears the page cache, so
+		// cached pages lose the loader too.
+		if ( class_exists( 'EasyOpt_RUM' ) && get_option( EasyOpt_RUM::OPT ) ) {
+			update_option( EasyOpt_RUM::OPT, '', true );
+		}
 		self::flush_generated();
 	}
 

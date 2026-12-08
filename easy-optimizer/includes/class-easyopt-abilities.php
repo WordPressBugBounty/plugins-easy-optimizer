@@ -260,10 +260,10 @@ class EasyOpt_Abilities {
                 'settings' => array( 'easyopt_preload_fonts', 'easyopt_lazyload_fonts', 'easyopt_unused_css' ),
                 'issue'    => 'Smart Preload Fonts and Smart Lazyload Fonts work through Remove Unused CSS, which is off, so they do nothing.',
             );
-        } elseif ( $on( 'lazyload_fonts' ) && 'remove' === EasyOpt_Config::get( 'unused_css_behavior', 'delayed' ) ) {
+        } elseif ( $on( 'lazyload_fonts' ) && class_exists( 'EasyOpt_Unused_CSS' ) && 'remove' === EasyOpt_Unused_CSS::behaviour() ) {
             $out[] = array(
-                'settings' => array( 'easyopt_lazyload_fonts', 'easyopt_unused_css_behavior' ),
-                'issue'    => 'Smart Lazyload Fonts does nothing while Remove Unused CSS removes the unused CSS outright (behavior "remove").',
+                'settings' => array( 'easyopt_lazyload_fonts', 'easyopt_cloud_css_mode' ),
+                'issue'    => 'Smart Lazyload Fonts does nothing while Smart CSS removes the original stylesheets (mode "Remove").',
             );
         }
         if ( $on( 'lazy_youtube' ) && ! $on( 'lazy_iframes' ) ) {

@@ -189,7 +189,8 @@ class EasyOpt_Url_Inspector {
         $out = array();
         $map = array(
             array( 'Page cache', 'cache_exclude_urls' ),
-            array( 'Delay & Defer JavaScript', 'delay_js_exclude_urls' ),
+            array( 'Delay JavaScript', 'delay_js_exclude_urls' ),
+            array( 'Defer JavaScript', 'defer_js_exclude_urls' ),
             array( 'Remove Unused CSS', 'unused_css_exclude_urls' ),
             array( 'Preload LCP', 'lcp_exclude_urls' ),
             array( 'Font optimization', 'fonts_exclude_urls' ),
@@ -343,8 +344,13 @@ class EasyOpt_Url_Inspector {
             $msg = (string) $e['message'];
 
             if ( preg_match( '/\b(jQuery|\$) is not defined|\$ is not a function|jQuery is not a function/i', $msg )
-                 && ! (int) EasyOpt_Config::get( 'delay_js_exclude_jquery', 1 ) ) {
-                $out['jquery'] = array( 'kind' => 'check', 'setting' => 'easyopt_delay_js_exclude_jquery', 'value' => '1', 'label' => 'Turn on "Exclude jQuery"' );
+                 && ! (int) EasyOpt_Config::get( 'delay_js_exclude_jquery', 0 ) ) {
+                $out['jquery'] = array( 'kind' => 'check', 'setting' => 'easyopt_delay_js_exclude_jquery', 'value' => '1', 'label' => 'Exclude jQuery from Delay' );
+            } elseif ( preg_match( '/\b(jQuery|\$) is not defined|\$ is not a function|jQuery is not a function/i', $msg )
+                 && EasyOpt_Config::js_defer_on()
+                 && ! (int) EasyOpt_Config::get( 'defer_js_exclude_jquery', 1 ) ) {
+                // (2.9.0) Defer has its own Exclude jQuery.
+                $out['jquery'] = array( 'kind' => 'check', 'setting' => 'easyopt_defer_js_exclude_jquery', 'value' => '1', 'label' => 'Exclude jQuery from Defer' );
             }
             if ( '' === $src ) {
                 continue;

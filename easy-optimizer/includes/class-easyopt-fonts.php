@@ -109,6 +109,13 @@ class EasyOpt_Fonts {
      * @param string $preload_html OUT: ATF-gated <link rel=preload> tags.
      * @return string CSS to inject (stripped to ATF when Lazyload Fonts is on).
      */
+    /** (2.9.0) What really happens to the originals (Remove is Cloud-only now). */
+    private static function rucss_behaviour() {
+        return class_exists( 'EasyOpt_Unused_CSS', false ) && method_exists( 'EasyOpt_Unused_CSS', 'behaviour' )
+            ? EasyOpt_Unused_CSS::behaviour()
+            : 'delayed';
+    }
+
     public static function apply_used_css( $css, $type = '', &$preload_html = '' ) {
 
         $preload_html = '';
@@ -119,8 +126,13 @@ class EasyOpt_Fonts {
             $type = self::current_type();
         }
 
+        // (2.9.0) Not with the Cloud render (Remove or Critical): it already
+        // dropped the fonts the page never uses. Stripping the rest until a
+        // visitor reports left Critical's first screen with no fonts at all
+        // (mobile had none), so text drew in a fallback font, then swapped.
         $do_lazyload = (int) EasyOpt_Config::get( 'lazyload_fonts', 0 )
-            && 'remove' !== EasyOpt_Config::get( 'unused_css_behavior', 'delayed' );
+            && 'remove' !== self::rucss_behaviour()
+            && ! ( class_exists( 'EasyOpt_Cloud_CSS', false ) && EasyOpt_Cloud_CSS::enabled() && 'critical' === EasyOpt_Cloud_CSS::mode() );
         $do_preload  = (int) EasyOpt_Config::get( 'easyopt_preload_fonts', 0 );
 
         if ( ! $do_lazyload && ! $do_preload ) {
@@ -556,10 +568,11 @@ class EasyOpt_Fonts {
             }
         }
         $parts[] = (int) EasyOpt_Config::get( 'lazyload_fonts', 0 );
-        $parts[] = (string) EasyOpt_Config::get( 'unused_css_behavior', 'delayed' );
+        $parts[] = self::rucss_behaviour();
         $parts[] = (int) EasyOpt_Config::get( 'easyopt_preload_fonts', 0 );
         $parts[] = md5( (string) EasyOpt_Config::get( 'fonts_exclude', '' ) );
         $parts[] = self::strip_until_measured() ? 'strip0' : 'keep0'; // (2.7.2) unmeasured-type mode
+        $parts[] = 'sw' . (int) EasyOpt_Config::get( 'font_display_swap', 0 ); // (2.9.0) swap_css()
         return implode( '|', $parts );
     }
 
@@ -1056,6 +1069,29 @@ class EasyOpt_Fonts {
     /* ─────────────────────────────────────────────
      *  Core: inject font-display:swap into CSS
      * ───────────────────────────────────────────── */
+
+    /**
+     * (2.9.0) font-display: swap for CSS the plugin writes itself: the Used
+     * CSS (before it is stored or served) and the lazy-background copies.
+     *
+     * Patching those files afterwards, as swap_linked_stylesheets() does,
+     * failed: the Used CSS writer saw a file that no longer matched its own
+     * CSS and wrote it back without swap on the next render, and when two
+     * renders fell in the same second the patch was skipped (the mtime marker
+     * matched) and the unpatched file was copied. Font Awesome then loaded
+     * with its own font-display: block. Swapping twice gives the same text,
+     * so the later patch pass changes nothing.
+     *
+     * Follows the site-wide setting only: these files are shared by many
+     * pages, so a per-page exclusion can't apply to them (it didn't before).
+     */
+    public static function swap_css( $css ) {
+        if ( ! (int) EasyOpt_Config::get( 'font_display_swap', 0 ) || ! is_string( $css ) || false === stripos( $css, '@font-face' ) ) {
+            return $css;
+        }
+        $out = self::inject_font_display_swap( $css );
+        return is_string( $out ) ? $out : $css;
+    }
 
     private static function inject_font_display_swap( $css ) {
 

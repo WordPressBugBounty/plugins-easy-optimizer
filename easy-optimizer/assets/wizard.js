@@ -21,101 +21,281 @@ const BoltIcon = () => (React.createElement("svg", { viewBox: "0 0 24 24", width
     React.createElement("polygon", { points: "13 2 3 14 12 14 11 22 21 10 12 10 13 2" })));
 const CheckIcon = () => (React.createElement("svg", { viewBox: "0 0 24 24", width: "15", height: "15", fill: "none", stroke: "currentColor", strokeWidth: "3", strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" },
     React.createElement("polyline", { points: "20 6 9 17 4 12" })));
+const MinusIcon = () => (React.createElement("svg", { viewBox: "0 0 24 24", width: "15", height: "15", fill: "none", stroke: "currentColor", strokeWidth: "3", strokeLinecap: "round", "aria-hidden": "true" },
+    React.createElement("line", { x1: "6", y1: "12", x2: "18", y2: "12" })));
+const WarnIcon = () => (React.createElement("svg", { viewBox: "0 0 24 24", width: "15", height: "15", fill: "none", stroke: "currentColor", strokeWidth: "2.4", strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true" },
+    React.createElement("path", { d: "M12 3 2 21h20L12 3z" }),
+    React.createElement("path", { d: "M12 10v5M12 18h.01" })));
+/*
+ * Card lines. Each names the settings exactly as the settings pages do, with
+ * a short hint under it. `parts` pairs each setting key with its name, so a
+ * line can show which of its settings another plugin keeps.
+ */
+const ITEM = {
+    cache: { parts: [['easyopt_cache', 'Page Cache'], ['easyopt_cache_browser_caching', 'Browser Caching'], ['easyopt_cache_gzip', 'Gzip']], hint: 'Ready-made pages, smaller files' },
+    preload: { parts: [['easyopt_cache_preload', 'Preload Cache'], ['easyopt_instant_preload', 'Page Prefetching']], hint: 'Cache built ahead; next pages start early' },
+    lcp: { parts: [['easyopt_lcp_preload', 'Auto Preload Largest Image']], hint: 'Main image loads first' },
+    lazy: { parts: [['easyopt_lazy_images', 'Lazy Load Images'], ['easyopt_lazy_iframes', 'Iframes'], ['easyopt_lazy_videos', 'Videos']], hint: 'Load as visitors scroll' },
+    fonts: { parts: [['easyopt_font_display_swap', 'Force Font Display Swap']], hint: 'Text shows straight away' },
+    ucss: { parts: [['easyopt_unused_css', 'Optimize CSS Delivery']], hint: 'Each page gets only the CSS it needs' },
+    djs: { parts: [['easyopt_delay_js', 'Delay JavaScript']], hint: 'Scripts wait for a tap or scroll' },
+    dims: { parts: [['easyopt_add_missing_dims', 'Add Missing Image Dimensions']], hint: "Saves space so images don't push text down" },
+    emoji: { parts: [['easyopt_bloat_emojis', 'Disable Emojis']], hint: 'One script less; emojis still show' },
+    yt: { parts: [['easyopt_lazy_youtube', 'Replace YouTube videos with a preview image']], hint: '' },
+};
+// Must match EasyOpt_Presets::map(). Each card lists only what its tier adds.
 const PRESETS = [
     {
-        key: 'safe',
-        name: 'Safe',
-        tag: 'Lowest risk',
-        desc: 'The essentials that help almost every site with zero compatibility risk.',
-        features: [
-            'Page cache + browser caching + Gzip',
-            'Font-display: swap',
-            'LCP image preload',
-            'Lazy load (images, iframes, videos)',
-            'Cache preload + moderate prefetch',
-        ],
+        key: 'safe', name: 'Safe', tag: 'Lowest risk', risk: 1,
+        desc: "Doesn't change how CSS or JavaScript load.",
+        plus: '',
+        items: [ITEM.cache, ITEM.preload, ITEM.lcp, ITEM.lazy, ITEM.fonts],
     },
     {
-        key: 'balanced',
-        name: 'Balanced',
-        tag: 'Best compatibility',
-        recommended: true,
-        desc: 'Everything in Safe, plus the bigger speed wins tuned to stay compatible.',
-        features: [
-            'Everything in Safe',
-            'Remove Unused CSS (Async)',
-            'Delay JavaScript (jQuery excluded)',
-            'Add missing image dimensions',
-        ],
+        key: 'balanced', name: 'Balanced', tag: 'Best for most sites', risk: 2, recommended: true,
+        desc: 'The bigger speed gains, from CSS and JavaScript.',
+        plus: 'Safe',
+        items: [ITEM.ucss, ITEM.djs, ITEM.dims],
     },
     {
-        key: 'maximum',
-        name: 'Maximum',
-        tag: 'Best score',
-        desc: 'The most aggressive setup for the highest PageSpeed scores. Test after enabling.',
-        features: [
-            'Everything in Balanced',
-            'Remove Unused CSS (Delay)',
-            'Delay JavaScript (incl. jQuery)',
+        key: 'maximum', name: 'Maximum', tag: 'Best score', risk: 3,
+        desc: 'Highest score. Check menus, sliders and forms after.',
+        plus: 'Balanced',
+        items: [
+            { ...ITEM.ucss, hint: 'Full CSS files wait for a tap or scroll' },
+            { ...ITEM.djs, hint: 'jQuery waits too' },
+            ITEM.emoji,
+            ITEM.yt,
         ],
     },
 ];
-function PresetCard({ p, selected, onSelect }) {
-    return (React.createElement("button", { type: "button", className: 'eop-wiz-card' + (selected ? ' is-selected' : ''), onClick: () => onSelect(p.key), "aria-pressed": selected },
+// Every setting a card names. The site check only talks about these.
+const CARD_KEYS = {};
+Object.keys(ITEM).forEach(k => ITEM[k].parts.forEach(p => { CARD_KEYS[p[0]] = true; }));
+// How the site check names a job in a sentence.
+const JOB = {
+    easyopt_cache: 'page caching', easyopt_cache_browser_caching: 'page caching',
+    easyopt_cache_gzip: 'page caching', easyopt_cache_preload: 'page caching',
+    easyopt_instant_preload: 'page prefetching', easyopt_lcp_preload: 'image preloading',
+    easyopt_lazy_images: 'lazy loading', easyopt_lazy_iframes: 'lazy loading',
+    easyopt_lazy_videos: 'lazy loading', easyopt_lazy_youtube: 'lazy loading',
+    easyopt_font_display_swap: 'font loading', easyopt_unused_css: 'unused CSS',
+    easyopt_delay_js: 'delayed JavaScript', easyopt_add_missing_dims: 'image dimensions',
+    easyopt_bloat_emojis: 'emoji removal',
+};
+const andList = (a) => a.length < 2 ? (a[0] || '') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1];
+const sameName = (a, b) => {
+    const x = String(a || '').toLowerCase(), y = String(b || '').toLowerCase();
+    return x !== '' && y !== '' && (x.indexOf(y) !== -1 || y.indexOf(x) !== -1);
+};
+const addOnce = (list, v) => { if (v && list.indexOf(v) === -1)
+    list.push(v); };
+/*
+ * One card line → one or two rows. Settings another plugin keeps are shown
+ * greyed with "<plugin> handles this"; the rest stay ticked. A page cache
+ * Easy Optimizer takes over says so.
+ */
+function itemRows(it, scan) {
+    const ex = (scan && scan.exclude) || {};
+    const takes = (scan && scan.takes_over) || {};
+    const owned = it.parts.filter((p) => ex[p[0]]);
+    const free = it.parts.filter((p) => !ex[p[0]]);
+    const rows = [];
+    if (owned.length) {
+        const first = ex[owned[0][0]];
+        rows.push({
+            own: true,
+            name: owned.map((p) => p[1]).join(', '),
+            chip: first.by ? first.by + ' handles this' : 'Off on this site',
+            title: first.reason || '',
+            hint: free.length ? '' : it.hint,
+        });
+    }
+    if (free.length) {
+        let tk = '';
+        free.forEach((p) => { if (!tk && takes[p[0]])
+            tk = takes[p[0]]; });
+        rows.push({ own: false, name: free.map((p) => p[1]).join(', '), chip: tk ? 'takes over from ' + tk : '', hint: it.hint });
+    }
+    return rows;
+}
+function RiskDots({ n }) {
+    return (React.createElement("span", { className: 'eop-wiz-risk is-r' + n, "aria-hidden": "true" },
+        React.createElement("i", null),
+        React.createElement("i", null),
+        React.createElement("i", null)));
+}
+function PresetCard({ p, selected, onSelect, scan }) {
+    const onKey = (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onSelect(p.key);
+        }
+    };
+    const rows = [];
+    p.items.forEach((it) => itemRows(it, scan).forEach((r) => rows.push(r)));
+    return (React.createElement("div", { role: "radio", "aria-checked": selected, tabIndex: 0, className: 'eop-wiz-card' + (selected ? ' is-selected' : ''), onClick: () => onSelect(p.key), onKeyDown: onKey },
         p.recommended && React.createElement("span", { className: "eop-wiz-badge" }, "Recommended"),
         React.createElement("span", { className: "eop-wiz-card__radio", "aria-hidden": "true" }, selected && React.createElement(CheckIcon, null)),
-        React.createElement("span", { className: "eop-wiz-card__name" }, p.name),
-        React.createElement("span", { className: "eop-wiz-card__tag" }, p.tag),
-        React.createElement("span", { className: "eop-wiz-card__desc" }, p.desc),
-        React.createElement("ul", { className: "eop-wiz-card__list" }, p.features.map((f, i) => (React.createElement("li", { key: i },
-            React.createElement("span", { className: "eop-wiz-tick" },
-                React.createElement(CheckIcon, null)),
-            f))))));
+        React.createElement("div", { className: "eop-wiz-card__meta" },
+            React.createElement("span", { className: "eop-wiz-card__name" }, p.name),
+            React.createElement("span", { className: "eop-wiz-card__tag" },
+                p.tag,
+                React.createElement(RiskDots, { n: p.risk })),
+            React.createElement("span", { className: "eop-wiz-card__desc" }, p.desc)),
+        React.createElement("div", { className: "eop-wiz-card__items" },
+            p.plus && React.createElement("span", { className: "eop-wiz-card__plus" },
+                "Everything in ",
+                p.plus,
+                ", plus:"),
+            React.createElement("ul", { className: "eop-wiz-card__list" }, rows.map((r, i) => (React.createElement("li", { key: i, className: r.own ? 'is-own' : '' },
+                React.createElement("span", { className: "eop-wiz-tick" }, r.own ? React.createElement(MinusIcon, null) : React.createElement(CheckIcon, null)),
+                React.createElement("span", null,
+                    React.createElement("span", { className: "eop-wiz-card__nm" }, r.name),
+                    r.chip && React.createElement("span", { className: 'eop-wiz-chip' + (r.own ? '' : ' is-take'), title: r.title || undefined }, r.chip),
+                    r.hint && React.createElement("span", { className: "eop-wiz-card__hint" }, r.hint)))))))));
 }
-function PreflightPanel({ scan, onDeactivate, deactivating }) {
+/*
+ * The site check above the cards. Groups what the scan found by plugin:
+ *  - a speed plugin Easy Optimizer can switch off gets an amber box with its
+ *    own Deactivate button;
+ *  - anything else gets a calm line saying who keeps which job;
+ *  - nothing found says so, so the check is visible either way.
+ * Fails open: no scan (error, old server) renders nothing.
+ */
+function SiteCheck({ scan, onDeactivate, deactivating }) {
     if (!scan)
         return null;
-    const findings = scan.findings || [];
-    const notes = scan.notes || [];
-    const warnings = scan.warnings || [];
+    const ex = scan.exclude || {};
+    const takes = scan.takes_over || {};
     const plugins = scan.plugins || [];
-    const server = scan.server || '';
-    if (!findings.length && !notes.length && !warnings.length && !plugins.length)
-        return null;
-    // The red/orange helper line under the deactivate rows. Names the plugin
-    // when there is exactly one; stays generic for several. The "Fully
-    // compatible with X" reassurance is appended only on a known-good server
-    // stack (LiteSpeed / Cloudways / SiteGround) AND only when there is a
-    // conflict to act on — see the server-gated append below.
-    const foot = plugins.length === 1
-        ? `Deactivates ${plugins[0].name} and lets Easy Optimizer take over these jobs.`
-        : `Deactivating switches the plugin off and lets Easy Optimizer take over its jobs.`;
-    return (React.createElement("div", { className: "eop-wiz__preflight" },
-        React.createElement("p", { className: "eop-wiz__preflight-head" },
+    const owners = [];
+    const leaves = {};
+    const took = {};
+    const plain = [];
+    const lazyOnly = {};
+    Object.keys(ex).forEach(key => {
+        if (!CARD_KEYS[key])
+            return;
+        const by = ex[key].by || '';
+        if (!by) {
+            addOnce(plain, ex[key].reason || '');
+            return;
+        }
+        addOnce(owners, by);
+        leaves[by] = leaves[by] || [];
+        addOnce(leaves[by], JOB[key] || '');
+        if (lazyOnly[by] === undefined)
+            lazyOnly[by] = true;
+        if (JOB[key] !== 'lazy loading')
+            lazyOnly[by] = false;
+    });
+    Object.keys(takes).forEach(key => {
+        const by = takes[key];
+        if (!by)
+            return;
+        addOnce(owners, by);
+        took[by] = took[by] || [];
+        addOnce(took[by], JOB[key] || '');
+    });
+    const warn = [];
+    const info = [];
+    const shown = {};
+    owners.forEach(name => {
+        const row = plugins.find(p => sameName(p.name, name));
+        const L = leaves[name] || [], T = took[name] || [];
+        const parts = [];
+        if (T.length)
+            parts.push('takes over ' + andList(T));
+        if (L.length)
+            parts.push('leaves ' + andList(L) + ' to it');
+        if (row) {
+            shown[row.file] = true;
+            warn.push({ name: row.name, file: row.file, text: React.createElement(React.Fragment, null,
+                    React.createElement("b", null, row.name),
+                    " is active. Easy Optimizer ",
+                    parts.join(' and '),
+                    ".") });
+        }
+        else if (T.length && L.length) {
+            info.push(React.createElement(React.Fragment, null,
+                React.createElement("b", null, name),
+                " is active. Easy Optimizer ",
+                parts.join(' and '),
+                "."));
+        }
+        else if (T.length) {
+            info.push(React.createElement(React.Fragment, null,
+                "Easy Optimizer takes over ",
+                andList(T),
+                " from ",
+                React.createElement("b", null, name),
+                "."));
+        }
+        else if (lazyOnly[name]) {
+            info.push(React.createElement(React.Fragment, null,
+                React.createElement("b", null, name),
+                " already lazy-loads images, iframes and videos, so Easy Optimizer leaves that to ",
+                name,
+                "."));
+        }
+        else {
+            info.push(React.createElement(React.Fragment, null,
+                React.createElement("b", null, name),
+                " already handles ",
+                andList(L),
+                ", so Easy Optimizer leaves ",
+                L.length > 1 ? 'them' : 'that',
+                " to ",
+                name,
+                "."));
+        }
+    });
+    // Plugins from the overlap scan with no job named above.
+    plugins.forEach(p => {
+        if (shown[p.file] || owners.some(n => sameName(p.name, n)))
+            return;
+        warn.push({ name: p.name, file: p.file, text: React.createElement(React.Fragment, null,
+                React.createElement("b", null, p.name),
+                " is active and does some of the same jobs.") });
+    });
+    plain.forEach(t => info.push(React.createElement(React.Fragment, null, t)));
+    (scan.notes || []).forEach((t) => info.push(React.createElement(React.Fragment, null, t)));
+    (scan.warnings || []).forEach((t) => info.push(React.createElement(React.Fragment, null, t)));
+    if (!warn.length && !info.length) {
+        return (React.createElement("div", { className: "eop-wiz__check is-ok" },
+            React.createElement("p", { className: "eop-wiz__check-line" },
+                React.createElement(CheckIcon, null),
+                React.createElement("span", null, "We checked your site: no other plugin is doing these jobs."))));
+    }
+    const deactBtn = (w) => (React.createElement("button", { type: "button", className: "eop-wiz__btn-sec", disabled: !!deactivating, onClick: () => onDeactivate && onDeactivate(w.file) }, deactivating === w.file ? 'Deactivating…' : 'Deactivate ' + w.name));
+    const note = (React.createElement("p", { className: "eop-wiz__check-note" },
+        warn.length > 1 ? 'Several speed plugins' : 'Two speed plugins',
+        " make problems hard to trace, so we suggest keeping one."));
+    return (React.createElement(React.Fragment, null,
+        warn.length === 1 && (React.createElement("div", { className: "eop-wiz__check is-warn is-split" },
+            React.createElement("div", { className: "eop-wiz__check-main" },
+                React.createElement("p", { className: "eop-wiz__check-line" },
+                    React.createElement(WarnIcon, null),
+                    React.createElement("span", null, warn[0].text)),
+                note),
+            deactBtn(warn[0]))),
+        warn.length > 1 && (React.createElement("div", { className: "eop-wiz__check is-warn" },
+            warn.map((w) => (React.createElement("div", { key: w.file, className: "eop-wiz__check-row" },
+                React.createElement("p", { className: "eop-wiz__check-line" },
+                    React.createElement(WarnIcon, null),
+                    React.createElement("span", null, w.text)),
+                deactBtn(w)))),
+            note)),
+        info.length > 0 && (React.createElement("div", { className: "eop-wiz__check" }, info.map((t, i) => (React.createElement("p", { key: i, className: "eop-wiz__check-line" },
             React.createElement(CheckIcon, null),
-            " We checked your site"),
-        plugins.length > 0 ? (React.createElement("ul", { className: "eop-wiz__preflight-plugins" }, plugins.map((p, i) => (React.createElement("li", { key: 'p' + i, className: "eop-wiz__pfrow" },
-            React.createElement("span", { className: "eop-wiz__pfrow-text" },
-                React.createElement("strong", null, p.name),
-                " is doing ",
-                (p.jobs && p.jobs.length ? p.jobs.join(', ') : 'the same work'),
-                " too. Running both can cause issues."),
-            React.createElement("button", { type: "button", className: "eop-wiz__deact", disabled: !!deactivating, onClick: () => onDeactivate && onDeactivate(p.file) }, deactivating === p.file ? 'Deactivating…' : 'Deactivate')))))) : (React.createElement("ul", { className: "eop-wiz__preflight-list" },
-            findings.map((f, i) => (React.createElement("li", { key: 'f' + i },
-                React.createElement("strong", null, f.feature),
-                " \u2014 ",
-                f.reason))),
-            notes.map((n, i) => (React.createElement("li", { key: 'n' + i }, n))),
-            warnings.map((w, i) => (React.createElement("li", { key: 'w' + i, className: "eop-wiz__preflight-warn" }, w))))),
-        plugins.length > 0 && (React.createElement("p", { className: "eop-wiz__preflight-foot eop-wiz__preflight-brand" },
-            foot,
-            server ? ` Fully compatible with ${server}.` : ''))));
+            React.createElement("span", null, t))))))));
 }
 function Wizard() {
     const [preset, setPreset] = useState('balanced');
     const [tracking, setTracking] = useState(true);
     const [showInfo, setShowInfo] = useState(false);
-    const [busy, setBusy] = useState(false);
+    const [busy, setBusy] = useState(''); // '' | 'apply' | 'skip'
     const [scan, setScan] = useState(null);
     const [deactivating, setDeactivating] = useState('');
     // Deactivate ONE conflicting plugin, then reload so the pre-flight re-runs
@@ -136,8 +316,8 @@ function Wizard() {
         }).catch(() => setDeactivating(''));
     };
     // Pre-flight is advisory and must never gate setup: if the request fails,
-    // times out, or the endpoint is missing, the wizard renders exactly as it
-    // did before with its three static cards.
+    // times out, or the endpoint is missing, the wizard renders its three cards
+    // with nothing marked.
     useEffect(() => {
         let alive = true;
         api.get('/wizard/preflight').then((r) => {
@@ -149,57 +329,50 @@ function Wizard() {
     const finish = () => {
         if (busy)
             return;
-        setBusy(true);
+        setBusy('apply');
         api.post('/wizard/apply', { preset, tracking }).then((r) => {
             if (r && r.redirect) {
                 window.location.href = r.redirect;
                 return;
             }
             window.location.href = CFG().dashboardUrl || '';
-        }).catch(() => { setBusy(false); });
+        }).catch(() => { setBusy(''); });
     };
+    // (2.9.0) Skip sends nothing about usage sharing. The box starts ticked,
+    // and skipping used to send it, which opted in everyone who skipped.
     const skip = () => {
         if (busy)
             return;
-        setBusy(true);
-        api.post('/wizard/skip', { tracking }).then((r) => {
+        setBusy('skip');
+        api.post('/wizard/skip', {}).then((r) => {
             window.location.href = (r && r.redirect) ? r.redirect : (CFG().dashboardUrl || '');
         }).catch(() => { window.location.href = CFG().dashboardUrl || ''; });
     };
+    const chosen = PRESETS.find(p => p.key === preset);
     return (React.createElement("div", { className: "eop-wiz" },
         React.createElement("div", { className: "eop-wiz__shell" },
-            React.createElement("button", { type: "button", className: "eop-wiz__skip", onClick: skip, disabled: busy }, "Skip for now"),
             React.createElement("div", { className: "eop-wiz__head" },
                 React.createElement("div", { className: "eop-wiz__mark" },
                     React.createElement(BoltIcon, null)),
                 React.createElement("h1", { className: "eop-wiz__title" }, "Welcome to Easy Optimizer"),
-                React.createElement("p", { className: "eop-wiz__sub" }, "Pick a starting point below. Nothing is enabled until you choose \u2014 and you can fine-tune every setting afterwards.")),
-            React.createElement(PreflightPanel, { scan: scan, onDeactivate: deactivate, deactivating: deactivating }),
-            React.createElement("div", { className: "eop-wiz__cards" }, PRESETS.map((p) => (React.createElement(PresetCard, { key: p.key, p: p, selected: preset === p.key, onSelect: setPreset })))),
-            React.createElement("div", { className: "eop-wiz__consent" },
-                React.createElement("label", { className: "eop-wiz__consent-row" },
-                    React.createElement("input", { type: "checkbox", checked: tracking, onChange: () => setTracking(!tracking) }),
-                    React.createElement("span", null, "Help improve Easy Optimizer"),
-                    React.createElement("button", { type: "button", className: "eop-wiz__whats", onClick: () => setShowInfo(!showInfo) }, "What's this?")),
-                showInfo && (React.createElement("div", { className: "eop-wiz__info" },
-                    React.createElement("p", null,
-                        "Allow Easy Optimizer to collect non-sensitive diagnostic data. This helps us improve ",
-                        React.createElement("span", { className: "eop-wiz__hl" }, "compatibility"),
-                        " and deliver ",
-                        React.createElement("span", { className: "eop-wiz__hl" }, "new features"),
-                        " faster."),
-                    React.createElement("p", null,
-                        React.createElement("strong", null, "Collected:"),
-                        " plugin, WordPress & PHP versions, active theme, site language, enabled features."),
-                    React.createElement("p", null,
-                        React.createElement("strong", null, "We never collect:"),
-                        " your email address, IP address, site content, user data, or any personally identifiable information. You can change this anytime in Settings.")))),
+                React.createElement("p", { className: "eop-wiz__sub" }, "Choose a speed setup. Nothing changes on your site until you press Apply. You can change any setting later.")),
+            React.createElement(SiteCheck, { scan: scan, onDeactivate: deactivate, deactivating: deactivating }),
+            React.createElement("div", { className: "eop-wiz__cards", role: "radiogroup", "aria-label": "Speed setup" }, PRESETS.map((p) => (React.createElement(PresetCard, { key: p.key, p: p, selected: preset === p.key, onSelect: setPreset, scan: scan })))),
             React.createElement("div", { className: "eop-wiz__foot" },
-                React.createElement("button", { type: "button", className: "eop-wiz__cta", onClick: finish, disabled: busy }, busy ? 'Applying…' : 'Apply & Finish'),
-                React.createElement("span", { className: "eop-wiz__foot-note" },
-                    "Applying the ",
-                    React.createElement("strong", null, PRESETS.find(p => p.key === preset)?.name),
-                    " preset")))));
+                React.createElement("div", { className: "eop-wiz__optin" },
+                    React.createElement("label", null,
+                        React.createElement("input", { type: "checkbox", checked: tracking, onChange: () => setTracking(!tracking) }),
+                        "Help improve Easy Optimizer by sending usage data"),
+                    React.createElement("button", { type: "button", className: "eop-wiz__link", "aria-expanded": showInfo, onClick: () => setShowInfo(!showInfo) }, "What's sent?")),
+                React.createElement("button", { type: "button", className: "eop-wiz__skip", onClick: skip, disabled: !!busy }, "Skip setup and leave everything off"),
+                React.createElement("button", { type: "button", className: "eop-wiz__cta", onClick: finish, disabled: !!busy }, busy === 'apply' ? 'Applying…' : 'Apply ' + (chosen ? chosen.name : ''))),
+            showInfo && (React.createElement("div", { className: "eop-wiz__info" },
+                React.createElement("p", null,
+                    React.createElement("strong", null, "Sent:"),
+                    " your site address, WordPress, PHP and Easy Optimizer versions, server software and host, whether WooCommerce is active, and which Easy Optimizer features are on."),
+                React.createElement("p", null,
+                    React.createElement("strong", null, "Never sent:"),
+                    " your content, your visitors' data or your email address. Change it anytime in Settings."))))));
 }
 const container = document.getElementById('easyopt-wizard-app');
 if (container) {

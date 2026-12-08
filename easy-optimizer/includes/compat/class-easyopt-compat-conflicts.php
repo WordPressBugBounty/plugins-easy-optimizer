@@ -88,7 +88,7 @@ class EasyOpt_Compat_Conflicts {
      *  dropin entry gained its `known` flag — a cached v2 scan has no such key,
      *  so owner_known would read false and every notice would fall back to the
      *  generic "Go to Plugins" button until the transient expired. */
-    const SCAN_VERSION = 3;
+    const SCAN_VERSION = 4; // (2.9.0) 4: probe fixes + the 'stale' key.
 
     /** @var array|null Per-request memo. */
     private static $scan = null;
@@ -288,7 +288,10 @@ class EasyOpt_Compat_Conflicts {
             'SiteGround Speed Optimizer' => array(
                 'file'   => 'sg-cachepress/sg-cachepress.php',
                 'probe'  => 'probe_siteground',
-                'claims' => array( 'minify_css', 'minify_js', 'delay_js', 'lazy', 'imgcdn', 'fonts' ),
+                // (2.9.0) No imgcdn: its "Images Optimization" compresses new
+                // uploads in the Media Library and serves nothing from a CDN,
+                // so it never competes with Smart Images for an <img> URL.
+                'claims' => array( 'minify_css', 'minify_js', 'delay_js', 'lazy', 'fonts' ),
             ),
             'WP Fastest Cache' => array(
                 'file'   => 'wp-fastest-cache/wpFastestCache.php',
@@ -308,7 +311,7 @@ class EasyOpt_Compat_Conflicts {
             'Breeze' => array(
                 'file'   => 'breeze/breeze.php',
                 'probe'  => 'probe_breeze',
-                'claims' => array( 'page_cache', 'preload', 'minify_css', 'minify_js', 'delay_js', 'lazy' ),
+                'claims' => array( 'page_cache', 'preload', 'minify_css', 'minify_js', 'delay_js', 'lazy', 'prefetch' ),
             ),
             'Asset CleanUp' => array(
                 'file'   => 'wp-asset-clean-up/wpacu.php',
@@ -564,10 +567,18 @@ class EasyOpt_Compat_Conflicts {
         );
     }
 
-    /** Autoptimize 3.1.15.1 — individual options, '1' or ''. */
+    /**
+     * Autoptimize 3.1.15.1 — individual options.
+     *
+     * (2.9.0) The JS/CSS checkboxes have no value attribute, so a saved one
+     * holds 'on' (Autoptimize itself tests `'on' !== get_option(...)`), and
+     * the old `'1' ===` test never matched a real install. '1' still counts
+     * for anything written by code. A never-saved option stays OFF: the
+     * probes fail to false.
+     */
     private static function probe_autoptimize() {
-        $css = '1' === (string) get_option( 'autoptimize_css', '' );
-        $js  = '1' === (string) get_option( 'autoptimize_js', '' );
+        $css = self::on( get_option( 'autoptimize_css', '' ) );
+        $js  = self::on( get_option( 'autoptimize_js', '' ) );
         $img = get_option( 'autoptimize_imgopt_settings', array() );
         return array(
             'minify_css' => $css,
@@ -629,14 +640,21 @@ class EasyOpt_Compat_Conflicts {
             }
             return self::on( $out );
         };
+        // (2.9.0) LiteSpeed's page cache and crawler only run where the web
+        // server caches for it: the plugin defines LITESPEED_ALLOWED from the
+        // server's own variables (LiteSpeed / QUIC.cloud) and caches nothing
+        // without it (LITESPEED_ON needs both). On Apache or nginx the
+        // "Enable Cache" switch can be on while nothing is cached, and reading
+        // the switch alone switched our page cache off for nothing.
+        $server = defined( 'LITESPEED_ALLOWED' ) || defined( 'LITESPEED_ON' );
         return array(
             // The master cache toggle. LiteSpeed writes advanced-cache.php, so
             // on a LiteSpeed server the drop-in probe usually reports the
             // caching clash first and this is suppressed as a duplicate — but
             // it must still be probed, or a LiteSpeed running WITHOUT the
             // drop-in (server-level LSCache via .htaccess) goes unreported.
-            'page_cache' => $v( 'cache' ),
-            'preload'    => $v( 'crawler' ),
+            'page_cache' => $server && $v( 'cache' ),
+            'preload'    => $server && $v( 'crawler' ),
             'minify_css' => $v( 'optm-css_min' ) || $v( 'optm-css_comb' ),
             'minify_js'  => $v( 'optm-js_min' ) || $v( 'optm-js_comb' ),
             // UCSS, async CSS (critical inline + defer the rest) and the
@@ -668,7 +686,6 @@ class EasyOpt_Compat_Conflicts {
                          || self::on( get_option( 'siteground_optimizer_lazyload_iframes', 0 ) )
                          || self::on( get_option( 'siteground_optimizer_lazyload_videos', 0 ) )
                          || self::on( get_option( 'siteground_optimizer_lazyload_woocommerce', 0 ) ),
-            'imgcdn'     => self::on( get_option( 'siteground_optimizer_optimize_images', 0 ) ),
             'fonts'      => self::on( get_option( 'siteground_optimizer_optimize_web_fonts', 0 ) )
                          || self::on( get_option( 'siteground_optimizer_combine_google_fonts', 0 ) ),
         );
@@ -729,14 +746,24 @@ class EasyOpt_Compat_Conflicts {
         );
     }
 
-    /** Breeze 2.5.13 — settings split across basic/file groups. */
+    /**
+     * Breeze 2.5.16 — settings split across basic/file/preload groups.
+     *
+     * (2.9.0) The cache's on/off switch is 'breeze-active' (Cache System;
+     * execute-cache.php reads nothing else). 'breeze-desktop-cache' defaults
+     * to '1' and stays '1' when caching is turned off, so it named a Breeze
+     * with its cache off as a page cache. 'breeze-preload-links' is link
+     * prefetching on hover (breeze-prefetch-links.js), on by default — not
+     * cache preloading, which is 'breeze-cache-warmup-enabled'.
+     */
     private static function probe_breeze() {
         $basic   = get_option( 'breeze_basic_settings', array() );
         $file    = get_option( 'breeze_file_settings', array() );
         $preload = get_option( 'breeze_preload_settings', array() );
         return array(
-            'page_cache' => self::on( self::dig( $basic, array( 'breeze-desktop-cache' ) ) ),
-            'preload'    => self::on( self::dig( $preload, array( 'breeze-preload-links' ) ) ),
+            'page_cache' => self::on( self::dig( $basic, array( 'breeze-active' ) ) ),
+            'preload'    => self::on( self::dig( $preload, array( 'breeze-cache-warmup-enabled' ) ) ),
+            'prefetch'   => self::on( self::dig( $preload, array( 'breeze-preload-links' ) ) ),
             'minify_css' => self::on( self::dig( $file, array( 'breeze-minify-css' ) ) )
                          || self::on( self::dig( $file, array( 'breeze-group-css' ) ) ),
             'minify_js'  => self::on( self::dig( $file, array( 'breeze-minify-js' ) ) )
@@ -766,15 +793,30 @@ class EasyOpt_Compat_Conflicts {
         );
     }
 
-    /** Optimole 4.2.11 — OPTML_NAMESPACE . '_settings'. */
+    /**
+     * Optimole 4.2.13 — OPTML_NAMESPACE . '_settings'.
+     *
+     * (2.9.0) Optimole rewrites nothing, lazy load included, until the site
+     * is connected to its service: Optml_Manager::should_replace() returns
+     * early unless Settings::is_connected() (service_data has cdn_key and
+     * cdn_secret) and Settings::is_enabled() (service not 'inactive',
+     * image_replacer on). Its lazyload and cdn switches default to on, so
+     * reading them alone named an unconnected Optimole as a lazy loader and
+     * an image CDN, and setup switched both of ours off for nothing.
+     */
     private static function probe_optimole() {
         $o = get_option( 'optml_settings', array() );
         if ( ! is_array( $o ) ) {
             return null;
         }
+        $sd   = self::dig( $o, array( 'service_data' ), array() );
+        $live = is_array( $sd )
+            && ! empty( $sd['cdn_key'] ) && ! empty( $sd['cdn_secret'] )
+            && ! ( isset( $sd['status'] ) && 'inactive' === $sd['status'] )
+            && self::on( self::dig( $o, array( 'image_replacer' ), 'enabled' ) );
         return array(
-            'lazy'   => self::on( self::dig( $o, array( 'lazyload' ) ) ),
-            'imgcdn' => self::on( self::dig( $o, array( 'cdn' ) ) ),
+            'lazy'   => $live && self::on( self::dig( $o, array( 'lazyload' ) ) ),
+            'imgcdn' => $live && self::on( self::dig( $o, array( 'cdn' ) ) ),
         );
     }
 
@@ -945,6 +987,7 @@ class EasyOpt_Compat_Conflicts {
             'proven'      => array(),  // [{name, reason, feat, caps}]
             'soft'        => array(),  // [{name, reason, feat, caps}]
             'exclusions'  => array(),  // key => reason, from the last preset apply
+            'stale'       => array(),  // (2.9.0) key => old reason; nothing owns the job now
         );
 
         if ( ! function_exists( 'is_plugin_active' ) ) {
@@ -1111,19 +1154,48 @@ class EasyOpt_Compat_Conflicts {
         // ── Preset exclusions (moved off admin_notices in 2.6.5) ──────────
         // Only report keys that are STILL off. Once the user switches one on
         // themselves the explanation is stale.
+        //
+        // (2.9.0) And ask again who owns each job. The record is written once,
+        // at setup, so "Smush already lazy-loads your images" stayed on the
+        // card, and Lazy Load stayed off, after Smush's lazy load was switched
+        // off — or, as on a real site, when the probe had been wrong all
+        // along. A job something still owns shows today's reason; a job
+        // nothing owns any more goes to 'stale', which the card offers to
+        // switch back on. When the pre-flight can't run, the record stands.
         try {
             $ex = get_option( 'easyopt_preset_exclusions', array() );
             if ( is_array( $ex ) && ! empty( $ex ) ) {
-                $live = array();
+                $now = null;
+                try {
+                    if ( class_exists( 'EasyOpt_Preflight' ) ) {
+                        EasyOpt_Preflight::reset();
+                        $pf = EasyOpt_Preflight::scan();
+                        if ( is_array( $pf ) && isset( $pf['exclude'] ) && is_array( $pf['exclude'] ) ) {
+                            $now = $pf['exclude'];
+                        }
+                    }
+                } catch ( \Throwable $e ) {
+                    $now = null;
+                }
+                $live  = array();
+                $stale = array();
                 foreach ( $ex as $key => $reason ) {
-                    if ( ! (int) EasyOpt_Config::get( $key, 0 ) ) {
+                    if ( (int) EasyOpt_Config::get( $key, 0 ) ) {
+                        continue;
+                    }
+                    if ( null === $now ) {
                         $live[ $key ] = (string) $reason;
+                    } elseif ( isset( $now[ $key ] ) ) {
+                        $live[ $key ] = (string) $now[ $key ];
+                    } else {
+                        $stale[ $key ] = (string) $reason;
                     }
                 }
-                if ( empty( $live ) ) {
+                if ( empty( $live ) && empty( $stale ) ) {
                     delete_option( 'easyopt_preset_exclusions' );
                 } else {
                     $out['exclusions'] = $live;
+                    $out['stale']      = $stale;
                 }
             }
         } catch ( \Throwable $e ) { /* fail open */ }
@@ -1348,6 +1420,46 @@ class EasyOpt_Compat_Conflicts {
     }
 
     /**
+     * A speed plugin the setup wizard may offer to deactivate, by name (2.9.0).
+     *
+     * wizard_conflicting_plugins() only sees overlaps where Easy Optimizer's
+     * side is already ON, and a fresh install starts with everything off, so
+     * on the first run it usually returns nothing. The wizard also knows which
+     * jobs the pre-flight leaves to another plugin, and whose page cache Easy
+     * Optimizer takes over; this turns such a name into a deactivate row.
+     *
+     * Only full speed plugins qualify (their registry entry claims a page
+     * cache). An image plugin that also lazy-loads, such as Smush, is not
+     * offered: the advice there is "let it keep that job", not "remove it".
+     *
+     * @since 2.9.0
+     * @param string $name Plugin name as the pre-flight reports it.
+     * @return array{name:string,file:string}|null
+     */
+    public static function wizard_speed_plugin( $name ) {
+        $name = trim( (string) $name );
+        if ( '' === $name || self::never_deactivate( $name ) ) {
+            return null;
+        }
+        if ( ! function_exists( 'is_plugin_active' ) ) {
+            require_once ABSPATH . 'wp-admin/includes/plugin.php';
+        }
+        foreach ( self::registry() as $label => $def ) {
+            if ( empty( $def['file'] ) || strcasecmp( $label, $name ) !== 0 ) {
+                continue;
+            }
+            if ( ! in_array( 'page_cache', (array) ( isset( $def['claims'] ) ? $def['claims'] : array() ), true ) ) {
+                return null;
+            }
+            if ( ! is_plugin_active( $def['file'] ) ) {
+                return null;
+            }
+            return array( 'name' => $label, 'file' => $def['file'] );
+        }
+        return null;
+    }
+
+    /**
      * Everything the dashboard's Compatibility card renders.
      *
      * One question, answered in one place: what on this site is Easy
@@ -1384,6 +1496,36 @@ class EasyOpt_Compat_Conflicts {
                 'kind'    => 'excluded',
                 'title'   => isset( $labels[ $key ] ) ? $labels[ $key ] : $key,
                 'detail'  => (string) $reason,
+            );
+        }
+
+        // (2.9.0) Features setup left off for a job nothing does any more.
+        // One line with one button: they all mean the same thing, and the
+        // button turns on exactly what setup would have turned on.
+        $stale = isset( $scan['stale'] ) ? (array) $scan['stale'] : array();
+        if ( ! empty( $stale ) ) {
+            $shown = $stale;
+            if ( array_key_exists( 'easyopt_cache', $shown ) ) {
+                unset(
+                    $shown['easyopt_cache_preload'],
+                    $shown['easyopt_cache_gzip'],
+                    $shown['easyopt_cache_browser_caching']
+                );
+            }
+            $titles = array();
+            foreach ( array_keys( $shown ) as $key ) {
+                $titles[] = isset( $labels[ $key ] ) ? $labels[ $key ] : $key;
+            }
+            $items[] = array(
+                'kind'   => 'stale',
+                'title'  => implode( ', ', $titles ),
+                'detail' => _n(
+                    'Setup left this off because another plugin was doing it. Nothing on this site does it now, so Easy Optimizer can take it back.',
+                    'Setup left these off because another plugin was doing them. Nothing on this site does them now, so Easy Optimizer can take them back.',
+                    count( $shown ),
+                    'easy-optimizer'
+                ),
+                'keys'   => array_values( array_keys( $stale ) ),
             );
         }
 
@@ -1476,6 +1618,7 @@ class EasyOpt_Compat_Conflicts {
             'easyopt_lazy_images'           => __( 'Lazy Load', 'easy-optimizer' ),
             'easyopt_lazy_iframes'          => __( 'Lazy Load (iframes)', 'easy-optimizer' ),
             'easyopt_lazy_videos'           => __( 'Lazy Load (videos)', 'easy-optimizer' ),
+            'easyopt_lazy_youtube'          => __( 'YouTube preview images', 'easy-optimizer' ),
             'easyopt_preload_fonts'         => __( 'Smart Preload Fonts', 'easy-optimizer' ),
             'easyopt_unused_css'            => __( 'Remove Unused CSS', 'easy-optimizer' ),
             'easyopt_minify_css'            => __( 'Minify CSS', 'easy-optimizer' ),

@@ -191,27 +191,7 @@ class EasyOpt_Rest_Dashboard {
         ) + $admin );
 
         // ── Elementor CDN ────────────────────────────────────────────
-        // ── FluxCDN (2.5.3) ──────────────────────────────────────────
-        register_rest_route( self::NS, '/fluxcdn/connect', array(
-            'methods'  => 'POST',
-            'callback' => array( __CLASS__, 'fluxcdn_connect' ),
-        ) + $admin );
-
-        register_rest_route( self::NS, '/fluxcdn/disconnect', array(
-            'methods'  => 'POST',
-            'callback' => array( __CLASS__, 'fluxcdn_disconnect' ),
-        ) + $admin );
-
-        register_rest_route( self::NS, '/fluxcdn/test', array(
-            'methods'  => 'POST',
-            'callback' => array( __CLASS__, 'fluxcdn_test' ),
-        ) + $admin );
-
-        register_rest_route( self::NS, '/fluxcdn/usage', array(
-            'methods'  => 'GET',
-            'callback' => array( __CLASS__, 'fluxcdn_usage' ),
-        ) + $admin );
-
+        // (2.8.2) The /fluxcdn/* routes of the retired v2.5 CDN are gone.
         register_rest_route( self::NS, '/elementor/apply-cdn', array(
             'methods'  => 'POST',
             'callback' => array( __CLASS__, 'elementor_apply_cdn' ),
@@ -650,12 +630,31 @@ class EasyOpt_Rest_Dashboard {
 
     /* ── CSS ──────────────────────────────────────────────────────── */
 
-    public static function clear_used_css() {
+    public static function clear_used_css( $request = null ) {
         if ( ! class_exists( 'EasyOpt_Unused_CSS' ) ) {
             return new WP_Error( 'easyopt_no_css', 'Unused CSS module not loaded.', array( 'status' => 500 ) );
         }
+        // (2.9.0) "Render again" (Cloud): every page is rendered afresh too.
+        $rerender = $request instanceof WP_REST_Request && (bool) $request->get_param( 'rerender' )
+            && class_exists( 'EasyOpt_Cloud_CSS' ) && EasyOpt_Cloud_CSS::enabled();
+        if ( $rerender ) {
+            EasyOpt_Cloud_CSS::forget_answers();
+        }
         EasyOpt_Unused_CSS::clear_used_css_only();
-        return rest_ensure_response( array( 'success' => true, 'message' => __( 'Used CSS cache cleared.', 'easy-optimizer' ) ) );
+        // (2.9.0) Cached pages carry the CSS inside them and .htaccess serves
+        // them without PHP, so clearing only the CSS files changed nothing a
+        // visitor saw until each page expired. Clear them too (preload
+        // refills them when it is on).
+        if ( class_exists( 'EasyOpt_Cache' ) && method_exists( 'EasyOpt_Cache', 'clear_all' ) ) {
+            EasyOpt_Cache::clear_all();
+        }
+        $critical = class_exists( 'EasyOpt_Cloud_CSS' ) && EasyOpt_Cloud_CSS::enabled() && 'critical' === EasyOpt_Cloud_CSS::mode();
+        if ( $rerender ) {
+            $msg = __( 'Cleared. Each page is rendered again on its next visit.', 'easy-optimizer' );
+        } else {
+            $msg = $critical ? __( 'Critical CSS and cached pages cleared.', 'easy-optimizer' ) : __( 'Used CSS and cached pages cleared.', 'easy-optimizer' );
+        }
+        return rest_ensure_response( array( 'success' => true, 'message' => $msg ) );
     }
 
     public static function clear_lcp_data() {
@@ -719,6 +718,7 @@ class EasyOpt_Rest_Dashboard {
         return rest_ensure_response( array(
             'success' => true,
             'message' => sprintf(
+                /* translators: 1: Cloudflare account name, 2: Cloudflare plan name */
                 __( 'Connected to %1$s (%2$s plan).', 'easy-optimizer' ),
                 $name ?: 'Cloudflare',
                 $plan ?: '—'
@@ -1185,169 +1185,6 @@ class EasyOpt_Rest_Dashboard {
 
     /* ── Elementor CDN ───────────────────────────────────────────── */
 
-    /* ── FluxCDN (2.5.3) ─────────────────────────────────────────── */
-
-    /**
-     * Connect FluxCDN. Accepts EITHER a SureCart license key (production) or
-     * a raw fpcdn_… credentials key (dev/testing). Both paths end with a live
-     * signed-probe through the CDN before anything is unlocked.
-     * Body: { api_key: string, endpoint?: string, skip_probe?: bool }
-     */
-    /** Re-probe the CDN with the currently stored credentials (non-destructive). */
-    public static function fluxcdn_test() {
-        if ( ! class_exists( 'EasyOpt_CDN' ) ) {
-            return new WP_Error( 'easyopt_no_cdn', 'CDN module not loaded.', array( 'status' => 500 ) );
-        }
-        $key = (string) EasyOpt_Config::get( 'fluxcdn_api_key', '' );
-        if ( '' === $key ) {
-            return rest_ensure_response( array( 'success' => false, 'message' => __( 'Not connected yet.', 'easy-optimizer' ) ) );
-        }
-        $r = EasyOpt_CDN::verify_key( $key, (string) EasyOpt_Config::get( 'fluxcdn_endpoint', '' ), false );
-        EasyOpt_Config::set( 'easyopt_fluxcdn_probe_state', isset( $r['state'] ) ? $r['state'] : 'warming' ); // H9
-        // verify_key is now non-blocking; report the served/warming state.
-        $served = empty( $r['ssl_prov'] );
-        return rest_ensure_response( array(
-            'success' => true,
-            'served'  => $served,
-            'message' => $served
-                ? __( 'Working — a test image was delivered through your CDN.', 'easy-optimizer' )
-                : __( 'Your CDN is still warming up (SSL/first image). Try again in a minute.', 'easy-optimizer' ),
-        ) );
-    }
-
-    /** Cached bandwidth usage for the connected license (panel usage bar). */
-    public static function fluxcdn_usage( $request = null ) {
-        $force = $request && (bool) $request->get_param( 'force' );
-        $u = class_exists( 'EasyOpt_CDN' ) ? EasyOpt_CDN::usage_status( $force ) : null;
-        $u = is_array( $u ) ? $u : array( 'used_bytes' => 0, 'quota_bytes' => 0 );
-        $u['probe_state'] = (string) EasyOpt_Config::get( 'fluxcdn_probe_state', '' ); // H9
-        return rest_ensure_response( $u );
-    }
-
-    public static function fluxcdn_connect( $request ) {
-        if ( ! class_exists( 'EasyOpt_CDN' ) ) {
-            return new WP_Error( 'easyopt_no_cdn', 'CDN module not loaded.', array( 'status' => 500 ) );
-        }
-        $input      = sanitize_text_field( (string) $request->get_param( 'api_key' ) );
-        $endpoint   = ''; // filled from provisioning (per-customer zone hostname)
-        $skip_probe = (bool) $request->get_param( 'skip_probe' );
-
-        $license_key   = '';
-        $activation_id = '';
-        $internal_key  = $input;
-
-        if ( null === EasyOpt_CDN::parse_key( $input ) ) {
-            // Not an fpcdn_ credentials key → treat as a SureCart license key.
-            $sc = EasyOpt_CDN::sc_connect( $input );
-            if ( empty( $sc['success'] ) ) {
-                EasyOpt_Config::set( 'easyopt_fluxcdn_verified', 0 );
-                return rest_ensure_response( array(
-                    'success' => false,
-                    'code'    => isset( $sc['code'] ) ? $sc['code'] : '',
-                    'message' => $sc['message'],
-                ) );
-            }
-            $license_key   = $input;
-            $activation_id = $sc['activation_id'];
-            $internal_key  = $sc['internal_key'];
-            if ( '' === $endpoint && ! empty( $sc['endpoint'] ) ) {
-                $endpoint = $sc['endpoint'];
-            }
-        }
-
-        // Both modes: verify the credentials end-to-end with a signed probe.
-        // (For license mode the internal key was just provisioned; store it
-        // temporarily so verify_key's probe signs with it.)
-        EasyOpt_Config::set( 'easyopt_fluxcdn_license_key', $license_key );
-        $result = EasyOpt_CDN::verify_key( $internal_key, $endpoint, $skip_probe );
-        if ( empty( $result['success'] ) ) {
-            EasyOpt_Config::set( 'easyopt_fluxcdn_verified', 0 );
-            EasyOpt_Config::set( 'easyopt_fluxcdn_license_key', '' );
-            if ( '' !== $activation_id ) {
-                EasyOpt_CDN::sc_release_activation_by_id( $activation_id );
-            }
-            return rest_ensure_response( array( 'success' => false, 'message' => $result['message'] ) );
-        }
-
-        EasyOpt_Config::set( 'easyopt_fluxcdn_api_key', $internal_key );
-        EasyOpt_Config::set( 'easyopt_fluxcdn_endpoint', $endpoint );
-        EasyOpt_Config::set( 'easyopt_fluxcdn_activation_id', $activation_id );
-        EasyOpt_Config::set( 'easyopt_fluxcdn_verified', 1 );
-        // H4: bind the connection to this exact site URL; H9: persist the
-        // probe diagnosis so the panel can show real state after reload.
-        EasyOpt_Config::set( 'easyopt_fluxcdn_fingerprint', esc_url_raw( get_site_url() ) );
-        EasyOpt_Config::set( 'easyopt_fluxcdn_probe_state', isset( $result['state'] ) ? $result['state'] : 'warming' );
-        EasyOpt_Config::set( 'easyopt_fluxcdn_transform_sig', EasyOpt_CDN::transform_signature() );
-        if ( class_exists( 'EasyOpt_Tracker' ) ) {
-            EasyOpt_Tracker::smartimg_state( isset( $result['state'] ) ? $result['state'] : 'warming' );
-        }
-        // (2.5.3) Gate closed? Schedule quick re-probes so delivery starts
-        // automatically the moment SSL finishes (typically 1-3 min).
-        if ( 'ok' !== (string) EasyOpt_Config::get( 'fluxcdn_probe_state', '' ) ) {
-            wp_schedule_single_event( time() + 90, 'easyopt_fluxcdn_reprobe' );
-        }
-        delete_option( 'easyopt_fluxcdn_revoked' );
-        delete_option( 'easyopt_fluxcdn_moved' );
-
-        if ( class_exists( 'EasyOpt_Cache' ) && method_exists( 'EasyOpt_Cache', 'clear_all' ) ) {
-            EasyOpt_Cache::clear_all();
-        }
-        if ( (int) EasyOpt_Config::get( 'elementor_bg_cdn', 0 ) ) {
-            EasyOpt_CDN::regenerate_elementor_css(); // pick up CDN URLs via the filter
-        }
-
-        return rest_ensure_response( array(
-            'success'  => true,
-            'account'  => isset( $result['account'] ) ? $result['account'] : '',
-            'ssl_prov' => ! empty( $result['ssl_prov'] ),
-            'message' => ! empty( $result['ssl_prov'] ) ? $result['message'] : ( '' !== $license_key
-                ? __( 'License activated — FluxCDN is connected and a test image was served through the CDN.', 'easy-optimizer' )
-                : $result['message'] ),
-        ) );
-    }
-
-    /** Remove the stored key, release the license activation, lock rewriting. */
-    public static function fluxcdn_disconnect() {
-        if ( class_exists( 'EasyOpt_Tracker' ) ) {
-            EasyOpt_Tracker::smartimg_disconnected();
-        }
-        if ( class_exists( 'EasyOpt_CDN' ) ) {
-            EasyOpt_CDN::deprovision();          // H3: park the zone server-side (origin → redirector + purge)
-            EasyOpt_CDN::sc_release_activation(); // M2: checked, queued on failure
-        }
-        EasyOpt_Config::set( 'easyopt_fluxcdn_api_key', '' );
-        EasyOpt_Config::set( 'easyopt_fluxcdn_license_key', '' );
-        EasyOpt_Config::set( 'easyopt_fluxcdn_activation_id', '' );
-        EasyOpt_Config::set( 'easyopt_fluxcdn_verified', 0 );
-        EasyOpt_Config::set( 'easyopt_fluxcdn_endpoint', '' );
-        EasyOpt_Config::set( 'easyopt_fluxcdn_fingerprint', '' );
-        EasyOpt_Config::set( 'easyopt_fluxcdn_probe_state', '' );
-        delete_option( 'easyopt_fluxcdn_revoked' );
-        delete_option( 'easyopt_fluxcdn_moved' );
-        delete_transient( 'easyopt_fluxcdn_usage' );
-        delete_transient( 'easyopt_fluxcdn_admin_lic_check' );
-        // M10: purge CDN URLs baked into generated CSS. Used CSS regenerates
-        // on next visit; Elementor CSS regenerates without the CDN filter.
-        if ( class_exists( 'EasyOpt_Unused_CSS' ) && method_exists( 'EasyOpt_Unused_CSS', 'clear_used_css_only' ) ) {
-            EasyOpt_Unused_CSS::clear_used_css_only();
-        }
-        if ( class_exists( 'EasyOpt_CDN' ) && (int) EasyOpt_Config::get( 'elementor_bg_cdn', 0 ) ) {
-            EasyOpt_CDN::regenerate_elementor_css();
-        }
-        // Stored LCP rows point at the (now dead) CDN URLs — drop them so the
-        // preload re-learns origin URLs instead of preloading a parked zone.
-        if ( class_exists( 'EasyOpt_LCP' ) && method_exists( 'EasyOpt_LCP', 'clear_all' ) ) {
-            EasyOpt_LCP::clear_all();
-        }
-        if ( class_exists( 'EasyOpt_Cache' ) && method_exists( 'EasyOpt_Cache', 'clear_all' ) ) {
-            EasyOpt_Cache::clear_all();
-        }
-        return rest_ensure_response( array(
-            'success' => true,
-            'message' => __( 'Disconnected. The license seat was released and images are now served from your own server. Your CDN zone is preserved and will be reused if you reconnect.', 'easy-optimizer' ),
-        ) );
-    }
-
     public static function elementor_apply_cdn() {
         if ( ! class_exists( 'EasyOpt_CDN' ) ) {
             return new WP_Error( 'easyopt_no_cdn', 'CDN module not loaded.', array( 'status' => 500 ) );
@@ -1375,21 +1212,15 @@ class EasyOpt_Rest_Dashboard {
             ) );
         }
 
-        // If CDN is enabled, apply CDN to the freshly generated files.
-        $cdn_result = array( 'processed' => 0 );
-        if ( (int) EasyOpt_Config::get( 'elementor_bg_cdn', 0 ) && (int) EasyOpt_Config::get( 'img_opt', 0 ) ) {
-            // Small delay to let Elementor finish writing files.
-            usleep( 500000 );
-            $cdn_result = EasyOpt_CDN::process_elementor_css();
-        }
-
+        // (2.8.2) CDN background URLs are added while Elementor rebuilds the
+        // files (elementor_selectors_filter). This called a post-processing
+        // step, EasyOpt_CDN::process_elementor_css(), that no longer existed,
+        // so the button died with a fatal error whenever Elementor background
+        // CDN and image optimization were both on.
         return rest_ensure_response( array(
             'success'   => true,
-            'processed' => $cdn_result['processed'],
-            'message'   => __( 'Elementor CSS regenerated.', 'easy-optimizer' )
-                . ( $cdn_result['processed'] > 0
-                    ? ' ' . sprintf( __( '%d file(s) updated with CDN.', 'easy-optimizer' ), $cdn_result['processed'] )
-                    : '' ),
+            'processed' => 0,
+            'message'   => __( 'Elementor CSS regenerated.', 'easy-optimizer' ),
         ) );
     }
 

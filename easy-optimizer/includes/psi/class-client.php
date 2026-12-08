@@ -127,12 +127,13 @@ final class Client {
     const OPT_CLOUD = 'easyopt_psi_cloud';
 
     /**
-     * (2.8.2) Cloud was just connected. Keep the scores on record as "before"
-     * and test again in 30 minutes, once the caches have been rebuilt.
+     * (2.8.2) Cloud was just connected. Keep the scores on record as "before".
      *
-     * The test is not run here: the settings change in this same request, so
-     * it would measure a half-switched site. Nothing is scheduled for a site
-     * that has never used the speed test (its first run must be the owner's).
+     * (2.9.0) The "after" is the first Pro test, 40 seconds after connect
+     * (EasyOpt_Speed_Report::on_connected()), not a local re-test 30 minutes
+     * later: that was a second, different number, and the newer one replaced
+     * the Pro result on the dashboard. A local "after" test still queued
+     * (the setup wizard's) is dropped for the same reason.
      */
     public static function on_cloud_connected() {
         $all    = get_option( self::OPT_RESULTS, array() );
@@ -146,12 +147,7 @@ final class Client {
             }
         }
         update_option( self::OPT_CLOUD, array( 'connected_at' => time(), 'before' => $before ), false );
-
-        if ( '' === self::own_key() && ! self::is_registered() ) {
-            return;
-        }
         wp_clear_scheduled_hook( self::JOB_HOOK . '_first_after' );
-        wp_schedule_single_event( time() + 30 * MINUTE_IN_SECONDS, self::JOB_HOOK . '_first_after' );
     }
 
     /**
@@ -166,18 +162,73 @@ final class Client {
         }
         $all   = get_option( self::OPT_RESULTS, array() );
         $after = array();
+        // (2.9.0) On a Pro site the dashboard runs the Pro test, so its
+        // latest home page result counts when it is the newer one.
+        $pro = class_exists( '\EasyOpt_Speed_Report' ) ? \EasyOpt_Speed_Report::latest_home() : array();
         foreach ( array( 'mobile', 'desktop' ) as $dev ) {
+            $at = 0;
             if ( isset( $all[ $dev ]['after']['score'], $all[ $dev ]['after']['tested_at'] )
                 && (int) $all[ $dev ]['after']['tested_at'] > (int) $c['connected_at'] ) {
                 $after[ $dev ] = (int) $all[ $dev ]['after']['score'];
+                $at            = (int) $all[ $dev ]['after']['tested_at'];
+            }
+            $row = $pro[ $dev ] ?? null;
+            if ( is_array( $row ) && isset( $row[0], $row[1] ) && (int) $row[0] > (int) $c['connected_at'] && (int) $row[0] >= $at ) {
+                $after[ $dev ] = (int) $row[1];
             }
         }
         return array(
             'connected_at' => (int) $c['connected_at'],
             'before'       => isset( $c['before'] ) && is_array( $c['before'] ) ? $c['before'] : array(),
             'after'        => $after,
-            'pending'      => ! $after && (bool) wp_next_scheduled( self::JOB_HOOK . '_first_after' ),
+            // (2.9.0) Or the first Pro test after connect.
+            'pending'      => ! $after && ( (bool) wp_next_scheduled( self::JOB_HOOK . '_first_after' )
+                || ( class_exists( '\EasyOpt_Speed_Report' ) && \EasyOpt_Speed_Report::first_test_pending() ) ),
         );
+    }
+
+    /**
+     * (2.9.0) Does connecting Cloud need a speed test first? True when tests
+     * can run here and no mobile score is under a week old, so the trial mails
+     * would have no honest "before".
+     */
+    public static function baseline_needed() {
+        if ( '' === self::own_key() && ! self::is_registered() ) {
+            return false;
+        }
+        $all = get_option( self::OPT_RESULTS, array() );
+        foreach ( array( 'after', 'before' ) as $phase ) {
+            if ( isset( $all['mobile'][ $phase ]['score'] )
+                && (int) ( $all['mobile'][ $phase ]['tested_at'] ?? 0 ) > time() - WEEK_IN_SECONDS ) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * (2.9.0) One mobile test of the site as it is now, right before Cloud is
+     * switched on. Stored as the mobile "after" result (Easy Optimizer on, no
+     * Cloud), which on_cloud_connected() then keeps as the "before".
+     *
+     * @return int|null The score, or null when no test could run.
+     */
+    public static function run_cloud_baseline() {
+        if ( ! self::baseline_needed() || self::job_running() ) {
+            return null;
+        }
+        $req    = self::build_request( home_url( '/' ), 'mobile', false );
+        $res    = self::dispatch_parallel( array( 'm' => $req ) );
+        $result = self::parse_response( $res['m'] ?? null, $req['path'] );
+        if ( is_wp_error( $result ) || ! isset( $result['score'] ) ) {
+            return null;
+        }
+        $result['tested_at'] = time();
+        $all = get_option( self::OPT_RESULTS, array() );
+        $all = is_array( $all ) ? $all : array();
+        $all['mobile']['after'] = $result;
+        update_option( self::OPT_RESULTS, $all, false );
+        return (int) $result['score'];
     }
 
     /** Cron: the once-only post-preset "after" run. */
@@ -226,6 +277,11 @@ final class Client {
      * cron loop.
      */
     public static function on_job_finished( array $job ) {
+        // (2.9.0) A new score reaches the Cloud service now, not at the next
+        // admin visit, so the trial mail can quote it.
+        if ( class_exists( 'EasyOpt_CDN_Cloud' ) && EasyOpt_CDN_Cloud::is_connected() && 'error' !== (string) ( $job['status'] ?? '' ) ) {
+            EasyOpt_CDN_Cloud::usage( true );
+        }
         if ( empty( $job['first_after'] ) ) {
             return;
         }
@@ -329,6 +385,7 @@ final class Client {
 
     public static function rest_data() {
         $results = get_option( self::OPT_RESULTS, array() );
+        $results = is_array( $results ) ? $results : array();
 
         // (2.6.0) Recommendations are computed HERE, not in React, because the
         // decisions need server-side knowledge: which settings are on, which
@@ -344,15 +401,54 @@ final class Client {
             $available[ $dev ] = ! empty( $after['audits_available'] );
         }
 
+        // (2.9.0) A Pro site's card shows what Speed Insights shows: the
+        // latest Pro test of the home page, the day's Pro tests, and a Pro
+        // test while it runs. "Before" stays this server's measurement.
+        $pro  = class_exists( '\EasyOpt_Speed_Report' ) ? \EasyOpt_Speed_Report::dash_data() : null;
+        $left = self::manual_runs_left();
+        $max  = self::MANUAL_RUNS_PER_DAY;
+        $job  = self::job_state();
+        if ( $pro ) {
+            foreach ( $pro['after'] as $dev => $a ) {
+                $results[ $dev ]['after'] = $a;
+            }
+            // The phone findings come from the same Pro test, when kept.
+            $audits = isset( $pro['after']['mobile'] ) ? \EasyOpt_Speed_Report::latest_audits() : null;
+            if ( $audits ) {
+                $recs['mobile']      = self::fixes_from_audits( $audits );
+                $available['mobile'] = true;
+            }
+            $left = $pro['left'];
+            $max  = $pro['limit'];
+            $pj   = $pro['job'];
+            if ( $pj ) {
+                if ( 'running' === ( $job['status'] ?? '' ) ) {
+                    // A "before" run here as well: its state drives the card,
+                    // which waits for both.
+                    $job['pro'] = 'running' === $pj['status'] ? 1 : 0;
+                } elseif ( 'running' === $pj['status'] || (int) $pj['at'] >= (int) ( $job['started'] ?? 0 ) ) {
+                    $job = array(
+                        'status'    => (string) $pj['status'],
+                        'started'   => (int) $pj['at'],
+                        'cron_seen' => true,
+                        'steps'     => new \stdClass(),
+                        'message'   => (string) $pj['message'],
+                        'pro'       => 1,
+                    );
+                }
+            }
+        }
+
         return rest_ensure_response( array(
             'results'         => empty( $results ) ? new \stdClass() : $results,
             'registered'      => self::is_registered(),
             'own_key'         => '' !== self::own_key(),
             'own_key_valid'   => self::own_key_valid(),
-            'manual_left'     => self::manual_runs_left(),
-            'manual_limit'    => self::MANUAL_RUNS_PER_DAY,
+            'manual_left'     => $left,
+            'manual_limit'    => $max,
+            'pro'             => $pro ? 1 : 0,
             'auto'            => (int) \EasyOpt_Config::get( 'psi_auto', 1 ),
-            'job'             => self::job_state(),
+            'job'             => $job,
             'recommendations' => $recs,
             'audits_available' => $available,
             // Settings-derived fallback for the proxy-without-audits and
@@ -431,6 +527,20 @@ final class Client {
      * when missing or older than 24 h; it is never re-tested otherwise.
      */
     public static function rest_benchmark() {
+        // (2.9.0) A Pro site runs the test Speed Insights runs, counted in the
+        // same daily tests. The baseline is still measured here, as below.
+        if ( class_exists( '\EasyOpt_Speed_Report' ) && \EasyOpt_Speed_Report::connected() ) {
+            $r = \EasyOpt_Speed_Report::dash_test();
+            if ( is_wp_error( $r ) ) {
+                return $r;
+            }
+            $age = self::baseline_age();
+            if ( ! self::job_running() && ( null === $age || $age > 7 * DAY_IN_SECONDS )
+                && ( '' !== self::own_key() || self::is_registered() ) ) {
+                self::start_job( array( 'before' ), true );
+            }
+            return rest_ensure_response( array( 'ok' => true ) );
+        }
         if ( self::job_running() ) {
             return rest_ensure_response( array( 'ok' => true, 'job' => self::job_state() ) );
         }
@@ -908,6 +1018,10 @@ final class Client {
             'cls'   => (string) ( $data['cls'] ?? '' ),
             'inp'   => (string) ( $data['inp'] ?? '' ),
         );
+        // (2.9.0) Lab TBT on its own, from proxy 1.0.1 on.
+        if ( isset( $data['tbt'] ) && '' !== (string) $data['tbt'] ) {
+            $out['tbt'] = (string) $data['tbt'];
+        }
 
         // (2.6.0) Audit-level findings, when the proxy supplies them.
         //
@@ -968,7 +1082,7 @@ final class Client {
                     }
                 }
             }
-            $out[] = array(
+            $row = array(
                 'id'             => $id,
                 'title'          => isset( $a['title'] ) ? self::trim_text( wp_strip_all_tags( (string) $a['title'] ), 120 ) : $id,
                 'score'          => isset( $a['score'] ) ? (float) $a['score'] : 0.0,
@@ -976,6 +1090,13 @@ final class Client {
                 'savings_ms'     => isset( $a['savings_ms'] ) ? (int) $a['savings_ms'] : 0,
                 'metric_savings' => $metrics,
             );
+            if ( ! empty( $a['video'] ) ) {
+                $row['video'] = 1; // (2.9.0) every row is a video player — see video_only().
+            }
+            if ( ! empty( $a['own_css'] ) ) {
+                $row['own_css'] = 1; // (2.9.0) every row is our Used CSS file — see own_css_only().
+            }
+            $out[] = $row;
             if ( count( $out ) >= 15 ) {
                 break;
             }
@@ -1000,6 +1121,9 @@ final class Client {
             'lcp'   => $metric( 'largest-contentful-paint' ),
             'cls'   => $metric( 'cumulative-layout-shift' ),
             'inp'   => '' !== $inp ? $inp : $metric( 'total-blocking-time' ),
+            // (2.9.0) Lab TBT on its own: the card names it, and `inp` above
+            // may be visitors' INP instead.
+            'tbt'   => $metric( 'total-blocking-time' ),
             // (2.6.0) The full Lighthouse payload is right here on the BYO-key
             // path and used to be thrown away. Keeping a slim, allow-listed
             // slice of it is what powers the "What to fix next" card. The raw
@@ -1071,7 +1195,7 @@ final class Client {
                 $savings_ms = (int) round( $metric_savings['LCP'] );
             }
 
-            $out[] = array(
+            $row = array(
                 'id'      => $id,
                 'title'   => isset( $a['title'] ) ? self::trim_text( (string) $a['title'], 120 ) : $id,
                 'score'   => $score,
@@ -1081,6 +1205,13 @@ final class Client {
                 'savings_ms'     => $savings_ms,
                 'metric_savings' => $metric_savings,
             );
+            if ( self::video_only( $details ) ) {
+                $row['video'] = 1;
+            }
+            if ( self::own_css_only( $details ) ) {
+                $row['own_css'] = 1;
+            }
+            $out[] = $row;
         }
 
         // Rank by estimated saving so the biggest win is first, then by how
@@ -1093,6 +1224,84 @@ final class Client {
         } );
 
         return array_slice( $out, 0, 15 );
+    }
+
+    /**
+     * (2.9.0) Does every row of an audit come from a video player?
+     *
+     * A Vimeo or YouTube embed loads ~0.5 MB of player script that Lighthouse
+     * reports as unused JavaScript, third-party code and main-thread work.
+     * Those rows used to point at Delay JavaScript, which can't touch a
+     * script inside an iframe; Lazy Load for iframes can. Only when EVERY row
+     * is a player, so a mixed list keeps its usual advice.
+     *
+     * @param array $details Lighthouse audit `details`.
+     * @return bool
+     */
+    public static function video_only( $details ) {
+        $items = ( is_array( $details ) && isset( $details['items'] ) && is_array( $details['items'] ) ) ? $details['items'] : array();
+        if ( empty( $items ) ) {
+            return false;
+        }
+        $hosts    = '/(^|\.)(vimeo\.com|vimeocdn\.com|youtube\.com|youtube-nocookie\.com|ytimg\.com|googlevideo\.com|dailymotion\.com|dmcdn\.net|wistia\.com|wistia\.net)$/i';
+        $entities = '/^(youtube|vimeo|wistia|dailymotion)$/i';
+        foreach ( $items as $item ) {
+            if ( ! is_array( $item ) ) {
+                return false;
+            }
+            $url = '';
+            if ( isset( $item['url'] ) && is_string( $item['url'] ) ) {
+                $url = $item['url'];
+            } elseif ( isset( $item['source']['url'] ) && is_string( $item['source']['url'] ) ) {
+                $url = $item['source']['url'];
+            }
+            if ( '' !== $url ) {
+                $host = (string) wp_parse_url( $url, PHP_URL_HOST );
+                if ( '' === $host || ! preg_match( $hosts, $host ) ) {
+                    return false;
+                }
+                continue;
+            }
+            // Third-party rows name the company instead of a URL.
+            $entity = isset( $item['entity'] ) ? $item['entity'] : '';
+            if ( is_array( $entity ) ) {
+                $entity = isset( $entity['text'] ) ? $entity['text'] : '';
+            }
+            if ( ! is_string( $entity ) || ! preg_match( $entities, trim( $entity ) ) ) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * (2.9.0) Is every row one of our own Used CSS files?
+     *
+     * In "In a .css file" mode the Used CSS is a normal stylesheet link, so
+     * Lighthouse lists it as render-blocking. That one request is the price
+     * of the file, not something to fix, so recommendations_from() leaves
+     * the row out when nothing else blocks. Matches
+     * `…/cache/easyopt/css/{context}.served.css` and its lazy-background copy
+     * `…/cache/easyopt/css/lazy/{key}.served.css`, on any host (CDN). A lazy
+     * copy of a theme or plugin stylesheet (`lazy/{key}.css`) does not match.
+     * Same rule as the worker's ownCssOnly().
+     *
+     * @param array $details Lighthouse audit `details`.
+     * @return bool
+     */
+    public static function own_css_only( $details ) {
+        $items = ( is_array( $details ) && isset( $details['items'] ) && is_array( $details['items'] ) ) ? $details['items'] : array();
+        if ( empty( $items ) ) {
+            return false;
+        }
+        foreach ( $items as $item ) {
+            $url  = ( is_array( $item ) && isset( $item['url'] ) && is_string( $item['url'] ) ) ? $item['url'] : '';
+            $path = '' !== $url ? (string) wp_parse_url( $url, PHP_URL_PATH ) : '';
+            if ( '' === $path || ! preg_match( '#/cache/easyopt/css/(lazy/)?[^/]+\.served\.css$#i', $path ) ) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** Length-cap a string on a whole character boundary. */
@@ -1331,10 +1540,28 @@ final class Client {
 
         foreach ( $result['audits'] as $a ) {
             $id = isset( $a['id'] ) ? (string) $a['id'] : '';
+            // (2.9.0) Only our own Used CSS file blocks ("In a .css file"
+            // mode): that request is the file's price, so no row.
+            if ( ! empty( $a['own_css'] ) && in_array( $id, array( 'render-blocking-insight', 'render-blocking-resources' ), true ) ) {
+                continue;
+            }
             if ( '' === $id || ! isset( $map[ $id ] ) ) {
                 continue;
             }
             $action = $map[ $id ];
+            // (2.9.0) Scripts that all belong to a video player are an
+            // iframe's, which Delay JavaScript never reaches.
+            $video = ! empty( $a['video'] ) && 'easyopt_delay_js' === $action['opt'];
+            if ( $video ) {
+                $action = array(
+                    'opt'    => 'easyopt_lazy_iframes',
+                    'tab'    => 'optimization',
+                    'sub'    => 'lazy',
+                    'metric' => 'LCP',
+                    'note'   => __( 'Lazy Load for iframes is on, but a video player still loads with the page. The video may be in the first screen, where it has to load, or excluded from lazy loading.', 'easy-optimizer' ),
+                    'enable_note' => __( 'These scripts all come from a video player. Turn on Lazy Load for iframes, and videos further down the page load only when a visitor scrolls to them.', 'easy-optimizer' ),
+                );
+            }
             $opt    = (string) $action['opt'];
             $on     = (int) \EasyOpt_Config::get( $opt ) === 1;
 
@@ -1375,6 +1602,14 @@ final class Client {
                 'sub'        => (string) $action['sub'],
                 'note'       => $on ? (string) $action['note'] : '',
             );
+            if ( $video ) {
+                // The title names the symptom (unused JavaScript) and the fix
+                // is elsewhere, so this row explains itself in both states.
+                $row['video'] = true;
+                if ( ! $on ) {
+                    $row['note'] = (string) $action['enable_note'];
+                }
+            }
 
             // Collapse duplicates that resolve to the same setting.
             if ( isset( $rows[ $opt ] ) ) {
@@ -1397,6 +1632,71 @@ final class Client {
         } );
 
         return $rows;
+    }
+
+    /**
+     * (2.9.0) Speed Report: the fix list for audits from a Pro test, in the
+     * same shape as the dashboard's "What to fix next" card. Those audits come
+     * from our control plane; they are cleaned exactly like the proxy's.
+     *
+     * @param mixed $audits Raw audit rows.
+     * @return array
+     */
+    public static function fixes_from_audits( $audits ) {
+        return self::recommendations_from( array( 'audits' => self::sanitize_proxy_audits( $audits ) ) );
+    }
+
+    /** (2.9.0) Free tests left today (shared with the dashboard), or -1 with an own Google key. */
+    public static function tests_left() {
+        return '' !== self::own_key() ? -1 : self::manual_runs_left();
+    }
+
+    /**
+     * (2.9.0) Test one page of this site, phone and desktop at once, for the
+     * posts list's Speed column. Runs in the calling request (cron, or the
+     * column's REST fallback when cron is blocked) for up to two minutes. A
+     * free test is used only when a score comes back, as on the dashboard.
+     *
+     * @param string $url Page on this site.
+     * @return array|\WP_Error { mobile?: slim result, desktop?: slim result }
+     */
+    public static function test_url( $url ) {
+        if ( '' === self::own_key() ) {
+            if ( self::manual_runs_left() <= 0 ) {
+                return new \WP_Error( 'easyopt_quota', __( 'No speed tests left today. 3 more tomorrow.', 'easy-optimizer' ) );
+            }
+            if ( ! self::is_registered() ) {
+                $reg = self::register_site();
+                if ( is_wp_error( $reg ) ) {
+                    return $reg;
+                }
+            }
+        }
+        if ( function_exists( 'set_time_limit' ) ) {
+            @set_time_limit( 180 ); // phpcs:ignore WordPress.PHP.NoSilencedErrors
+        }
+        $specs = array();
+        foreach ( array( 'mobile', 'desktop' ) as $s ) {
+            $specs[ $s ] = self::build_request( $url, $s, true );
+        }
+        $resp = self::dispatch_parallel( $specs );
+        $out  = array();
+        $err  = null;
+        foreach ( $specs as $s => $spec ) {
+            $r = self::parse_response( isset( $resp[ $s ] ) ? $resp[ $s ] : null, $spec['path'] );
+            if ( is_wp_error( $r ) ) {
+                $err = $err ? $err : $r;
+                continue;
+            }
+            $out[ $s ] = $r;
+        }
+        if ( ! $out ) {
+            return $err ? $err : new \WP_Error( 'easyopt_psi_failed', __( 'No response from the test service.', 'easy-optimizer' ) );
+        }
+        if ( '' === self::own_key() ) {
+            self::count_manual_run();
+        }
+        return $out;
     }
 
     /* ───────────────────────────────────────────────
@@ -1433,6 +1733,10 @@ final class Client {
             return;
         }
         if ( '' === self::own_key() || ! self::own_key_valid() ) {
+            return;
+        }
+        // (2.9.0) A Pro site's card shows the Pro tests, which run on their own schedule.
+        if ( class_exists( '\EasyOpt_Speed_Report' ) && \EasyOpt_Speed_Report::connected() ) {
             return;
         }
         if ( self::job_running() ) {

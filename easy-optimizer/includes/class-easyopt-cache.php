@@ -322,6 +322,58 @@ class EasyOpt_Cache {
         return (int) EasyOpt_Config::get( 'cache', 0 ) > 0;
     }
 
+    /** (2.9.0) How long a logged-out visitor's nonce lasts with Longer-lasting visitor nonces on. */
+    const VISITOR_NONCE_LIFE = YEAR_IN_SECONDS;
+
+    /**
+     * (2.9.0) Longer-lasting visitor nonces ('nonce_life' filter).
+     *
+     * A nonce lasts one day, and WordPress counts it in half-day steps, so
+     * one in a cached page can stop working after 12 hours. Wishlist, form
+     * and add-to-cart buttons on older cached pages then fail ("Security
+     * validation failed", chashmah.com). Every logged-out visitor gets the
+     * same nonce, and anyone gets a valid one by loading a page, so making
+     * theirs last a year weakens nothing; logged-in users keep WordPress's
+     * own. With a year, a nonce works for at least six months, which in
+     * practice means until the cache is cleared.
+     *
+     * Registered at file scope (easy-optimizer.php) so it is in place before
+     * any nonce is made: a nonce made with one life fails a check made with
+     * another. Turning the setting on or off clears the page cache for the
+     * same reason (EasyOpt_Save_Coordinator).
+     *
+     * @param int $life Nonce life in seconds.
+     * @return int
+     */
+    public static function visitor_nonce_life( $life ) {
+        if ( ! (int) EasyOpt_Config::get( 'cache_visitor_nonces', 0 ) || ! self::is_enabled()
+             || ! function_exists( 'is_user_logged_in' ) || is_user_logged_in() ) {
+            return $life;
+        }
+        return max( (int) $life, self::VISITOR_NONCE_LIFE );
+    }
+
+    /**
+     * (2.9.0) Does the host's own page cache serve this site's pages, so that
+     * ours never can? On WordPress.com (Atomic) the platform owns
+     * advanced-cache.php: our drop-in is written under another name that
+     * nothing loads, so our files are never served. Writing them there only
+     * costs disk, and the MISS response's `no-store, s-maxage=0` told
+     * WordPress.com's own cache to keep nothing, so every visit rendered in
+     * PHP. Where this is true we optimize pages but leave caching to the host.
+     *
+     * @return bool
+     */
+    public static function host_serves_pages() {
+        /**
+         * Whether the host's page cache serves pages in place of ours.
+         *
+         * @since 2.9.0
+         * @param bool $serves True on WordPress.com (Atomic).
+         */
+        return (bool) apply_filters( 'easyopt_host_serves_pages', class_exists( 'Atomic_Persistent_Data' ) );
+    }
+
     /* ───────────────────────────────────────────────
      *  Public API — buffer capture (called from main plugin)
      * ─────────────────────────────────────────────── */
@@ -354,6 +406,11 @@ class EasyOpt_Cache {
     public static function capture_buffer( $html ) {
 
         if ( ! self::is_enabled() ) {
+            return $html;
+        }
+
+        // (2.9.0) The host caches this page; send no MISS / no-store header.
+        if ( self::host_serves_pages() ) {
             return $html;
         }
 
@@ -390,6 +447,16 @@ class EasyOpt_Cache {
             // (2.5.0 / H3) Tell the preloader WHY this render didn't cache,
             // using the reason is_html_cacheable() just recorded.
             self::maybe_report_uncacheable( self::$veto_reason !== '' ? self::$veto_reason : 'html not cacheable' );
+            return $html;
+        }
+
+        // (2.9.0) A render for a Host that is not this site is filed under the
+        // home host. If the page repeats that Host, storing it would serve the
+        // other host's links to every visitor (echoes_foreign_host()).
+        if ( self::echoes_foreign_host( $html ) ) {
+            if ( class_exists( 'EasyOpt_Debug_Log' ) ) {
+                EasyOpt_Debug_Log::info( 'cache', 'Skip write: the page repeats a Host header that is not this site (a theme or plugin prints $_SERVER[\'HTTP_HOST\']).' );
+            }
             return $html;
         }
 
@@ -644,13 +711,38 @@ class EasyOpt_Cache {
     /**
      * Best-effort current-request absolute URL. Used by preload-on-MISS and
      * (2.6.0) by EasyOpt_Unused_CSS when it hands generation to the queue.
+     *
+     * (2.9.0, CVE-2026-137005) Always a URL of THIS site. The preloader fetches
+     * it and stores the answer under the webroot, where the web server serves
+     * it as-is, so the Host header is used only when it names one of this
+     * site's own hosts on the home URL's port (is_own_host()). A forged
+     * header, an internal proxy name or another port gets the home URL's host
+     * and port instead. From the request target only the path and query are
+     * kept, never an authority ("GET http://host/path" is legal HTTP).
      */
     public static function current_request_url() {
         if ( ! isset( $_SERVER['HTTP_HOST'], $_SERVER['REQUEST_URI'] ) ) {
             return '';
         }
         $scheme = is_ssl() ? 'https' : 'http';
-        return $scheme . '://' . (string) wp_unslash( $_SERVER['HTTP_HOST'] ) . (string) wp_unslash( $_SERVER['REQUEST_URI'] );
+
+        $authority = self::own_request_authority();
+        if ( '' === $authority ) {
+            $home      = wp_parse_url( home_url() );
+            $authority = ( is_array( $home ) && isset( $home['host'] ) ? strtolower( (string) $home['host'] ) : '' )
+                . ( is_array( $home ) && isset( $home['port'] ) ? ':' . (int) $home['port'] : '' );
+            if ( '' === $authority ) {
+                return '';
+            }
+        }
+
+        $uri = (string) wp_unslash( $_SERVER['REQUEST_URI'] );
+        if ( '' === $uri || '/' !== $uri[0] ) {
+            $path  = (string) wp_parse_url( $uri, PHP_URL_PATH );
+            $query = (string) wp_parse_url( $uri, PHP_URL_QUERY );
+            $uri   = ( '' !== $path && '/' === $path[0] ? $path : '/' ) . ( '' !== $query ? '?' . $query : '' );
+        }
+        return $scheme . '://' . $authority . $uri;
     }
 
     /**
@@ -847,13 +939,21 @@ class EasyOpt_Cache {
         $rc_vary       = self::request_cache();
         $is_role_keyed = ( $rc_vary['cache_logged_in'] && '' !== self::current_user_role_tag() );
         $extra_tag     = self::include_cookie_tag();
-        $edge_safe     = ( ! $is_role_keyed && '' === $extra_tag );
+        $plain_copy    = ( ! $is_role_keyed && '' === $extra_tag );
+        // (2.9.0) On a site whose pages vary by a cookie value (currency /
+        // language), the default copy is not edge-safe either, and a browser
+        // revalidation must prove it holds the same variant: the ETag names
+        // the variant file, and If-Modified-Since alone never answers 304
+        // there. Mirrors assets/advanced-cache.php.
+        $cookie_split  = self::has_include_cookies();
+        $edge_safe     = ( $plain_copy && ! $cookie_split );
+        $etag          = 'W/"eo-' . dechex( $mtime ) . '-' . substr( md5( basename( $path, '.html' ) ), 0, 8 ) . '"';
 
         $vary = array( 'Accept-Encoding' );
         if ( ! empty( $rc_vary['separate_mobile'] ) ) {
             $vary[] = 'User-Agent';
         }
-        if ( ! $edge_safe ) {
+        if ( ! $plain_copy ) {
             $vary[] = 'Cookie';
         }
         $vary_header = implode( ', ', $vary );
@@ -870,29 +970,35 @@ class EasyOpt_Cache {
             }
         }
 
-        // 304 Not Modified.
-        if ( isset( $_SERVER['HTTP_IF_MODIFIED_SINCE'] ) ) {
-            $client_ts = strtotime( (string) wp_unslash( $_SERVER['HTTP_IF_MODIFIED_SINCE'] ) );
-            if ( $client_ts && $client_ts >= $mtime ) {
-                if ( ! headers_sent() ) {
-                    header( ( isset( $_SERVER['SERVER_PROTOCOL'] ) ? (string) wp_unslash( $_SERVER['SERVER_PROTOCOL'] ) : 'HTTP/1.1' ) . ' 304 Not Modified' );
-                    header( 'X-Easy-Optimizer-Cache: HIT-304' );
-                    header( 'X-Easy-Optimizer-Source: php' );
-                    header( 'Cache-Control: no-cache, must-revalidate' );
-                    if ( $edge_safe ) {
-                        header( 'CDN-Cache-Control: max-age=' . $cdn_max_age );
-                        if ( '' !== $host ) {
-                            header( 'Cache-Tag: ' . $host );
-                        }
-                    } else {
-                        header( 'CDN-Cache-Control: no-store' );
-                        header( 'Cache-Control: private, no-cache, must-revalidate' );
+        // 304 Not Modified. If-None-Match wins over If-Modified-Since
+        // (RFC 9110 §13.1.3).
+        $not_modified = false;
+        if ( isset( $_SERVER['HTTP_IF_NONE_MATCH'] ) ) {
+            $not_modified = false !== strpos( (string) wp_unslash( $_SERVER['HTTP_IF_NONE_MATCH'] ), substr( $etag, 2 ) );
+        } elseif ( isset( $_SERVER['HTTP_IF_MODIFIED_SINCE'] ) && ! $cookie_split ) {
+            $client_ts    = strtotime( (string) wp_unslash( $_SERVER['HTTP_IF_MODIFIED_SINCE'] ) );
+            $not_modified = $client_ts && $client_ts >= $mtime;
+        }
+        if ( $not_modified ) {
+            if ( ! headers_sent() ) {
+                header( ( isset( $_SERVER['SERVER_PROTOCOL'] ) ? (string) wp_unslash( $_SERVER['SERVER_PROTOCOL'] ) : 'HTTP/1.1' ) . ' 304 Not Modified' );
+                header( 'X-Easy-Optimizer-Cache: HIT-304' );
+                header( 'X-Easy-Optimizer-Source: php' );
+                header( 'Cache-Control: no-cache, must-revalidate' );
+                if ( $edge_safe ) {
+                    header( 'CDN-Cache-Control: max-age=' . $cdn_max_age );
+                    if ( '' !== $host ) {
+                        header( 'Cache-Tag: ' . $host );
                     }
-                    header( 'Vary: ' . $vary_header );
-                    header( 'Last-Modified: ' . $last_modified );
+                } else {
+                    header( 'CDN-Cache-Control: no-store' );
+                    header( 'Cache-Control: private, no-cache, must-revalidate' );
                 }
-                exit;
+                header( 'Vary: ' . $vary_header );
+                header( 'Last-Modified: ' . $last_modified );
+                header( 'ETag: ' . $etag );
             }
+            exit;
         }
 
         // Send headers.
@@ -915,6 +1021,7 @@ class EasyOpt_Cache {
             }
             header( 'Vary: ' . $vary_header );
             header( 'Last-Modified: ' . $last_modified );
+            header( 'ETag: ' . $etag );
             if ( $serve_gz && $accept_gz ) {
                 header( 'Content-Encoding: gzip' );
             }
@@ -1952,6 +2059,25 @@ class EasyOpt_Cache {
         return http_build_query( $kept );
     }
 
+    /**
+     * (2.9.0) A page this cache never stores because it is dynamic:
+     * DONOTCACHEPAGE, WooCommerce cart / checkout / account, EDD actions and
+     * the other built-in never-cache URLs, and the site's own Never Cache
+     * URLs. Defer JS skips these pages, as WP Rocket does. Query strings,
+     * cookies and logged-in visitors are not counted: they say nothing about
+     * the page itself.
+     */
+    public static function is_dynamic_page() {
+        if ( defined( 'DONOTCACHEPAGE' ) && DONOTCACHEPAGE ) {
+            return true;
+        }
+        if ( class_exists( 'EasyOpt_Config' ) && EasyOpt_Config::is_woo_dynamic_page() ) {
+            return true;
+        }
+        $uri = isset( $_SERVER['REQUEST_URI'] ) ? (string) wp_unslash( $_SERVER['REQUEST_URI'] ) : '';
+        return \EasyOpt\Cache\is_excluded_uri( $uri, self::get_url_exclusions() );
+    }
+
     public static function get_url_exclusions() {
 
         // (2.5.4 / perf #15) Parsed once per request (see get_strip_params).
@@ -2086,6 +2212,149 @@ class EasyOpt_Cache {
         return $easyopt_hosts_memo;
     }
 
+    /**
+     * (2.9.0, CVE-2026-137005) Is $host (no port) one of this site's own
+     * hosts: the home host, a known_cache_hosts() entry, or the www twin of
+     * either? Lower-cased exact comparison with nothing else stripped, so two
+     * different hosts can never compare equal.
+     *
+     * The home host is checked first, so an ordinary request never reaches
+     * known_cache_hosts() (a get_sites() query on multisite).
+     *
+     * @since 2.9.0
+     * @param string $host
+     * @return bool
+     */
+    public static function is_own_host( $host ) {
+        $host = self::host_sans_www( $host );
+        if ( '' === $host ) {
+            return false;
+        }
+        if ( $host === self::host_sans_www( (string) wp_parse_url( home_url(), PHP_URL_HOST ) ) ) {
+            return true;
+        }
+        foreach ( self::known_cache_hosts() as $known ) {
+            if ( $host === self::host_sans_www( $known ) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * (2.9.0, CVE-2026-137005) Is $url a page of this site? http(s), no
+     * user:pass part, an own host (is_own_host()) on the home URL's port.
+     *
+     * Every URL the preloader fetches or stores must pass: its answer is
+     * written under the webroot and served as this site's own HTML.
+     *
+     * @since 2.9.0
+     * @param string $url
+     * @return bool
+     */
+    public static function is_own_url( $url ) {
+        $p = wp_parse_url( (string) $url );
+        if ( ! is_array( $p ) || empty( $p['host'] ) || isset( $p['user'] ) || isset( $p['pass'] ) ) {
+            return false;
+        }
+        $scheme = isset( $p['scheme'] ) ? strtolower( (string) $p['scheme'] ) : '';
+        if ( 'http' !== $scheme && 'https' !== $scheme ) {
+            return false;
+        }
+        $port = isset( $p['port'] ) ? self::effective_port( $scheme, (int) $p['port'] ) : 0;
+        return $port === self::home_port() && self::is_own_host( (string) $p['host'] );
+    }
+
+    /** 0 for the scheme's default port (80 / 443), otherwise the port. */
+    private static function effective_port( $scheme, $port ) {
+        $port = (int) $port;
+        return ( ( 'http' === $scheme && 80 === $port ) || ( 'https' === $scheme && 443 === $port ) ) ? 0 : $port;
+    }
+
+    /** The home URL's port, 0 when it uses its scheme's default. */
+    private static function home_port() {
+        $p = wp_parse_url( home_url() );
+        if ( ! is_array( $p ) || ! isset( $p['port'] ) ) {
+            return 0;
+        }
+        return self::effective_port( isset( $p['scheme'] ) ? strtolower( (string) $p['scheme'] ) : 'http', (int) $p['port'] );
+    }
+
+    /** Lower-cased host without one leading "www.". */
+    private static function host_sans_www( $host ) {
+        $host = strtolower( trim( (string) $host ) );
+        return ( 0 === strpos( $host, 'www.' ) ) ? substr( $host, 4 ) : $host;
+    }
+
+    /**
+     * (2.9.0) The Host header as sent (lower-cased) when it names one of this
+     * site's own hosts on the home URL's port, else ''.
+     */
+    private static function own_request_authority() {
+        if ( ! isset( $_SERVER['HTTP_HOST'] ) ) {
+            return '';
+        }
+        $raw = strtolower( trim( (string) wp_unslash( $_SERVER['HTTP_HOST'] ) ) );
+        if ( ! preg_match( '/^([a-z0-9.\-]+)(?::([0-9]{1,5}))?$/', $raw, $m ) ) {
+            return '';
+        }
+        $port = isset( $m[2] ) && '' !== $m[2] ? self::effective_port( is_ssl() ? 'https' : 'http', (int) $m[2] ) : 0;
+        return ( $port === self::home_port() && self::is_own_host( $m[1] ) ) ? $raw : '';
+    }
+
+    /**
+     * (2.9.0, CVE-2026-137005 follow-up) Does this page repeat a Host header
+     * that is not this site's?
+     *
+     * get_cache_file_path() files a render for an unknown Host under the home
+     * host, which keeps the cache working behind proxies that rewrite Host.
+     * A theme or plugin that prints $_SERVER['HTTP_HOST'] turns that into
+     * cache poisoning: one request with a forged Host would put the other
+     * host's links and scripts into the copy every visitor gets. So such a
+     * render is not stored when:
+     *   - the header is not a host name at all (quotes, angle brackets,
+     *     spaces: an injection attempt, never a real client), or
+     *   - the page links to that host: "//host" or JSON's "\/\/host", not
+     *     followed by more of a host name. For this site's own host on
+     *     another port only "//host:port" counts, since every page links to
+     *     the host itself.
+     *
+     * @param string $html Final page HTML.
+     * @return bool
+     */
+    private static function echoes_foreign_host( $html ) {
+        if ( ! isset( $_SERVER['HTTP_HOST'] ) || '' !== self::own_request_authority() ) {
+            return false;
+        }
+        $raw = strtolower( trim( (string) wp_unslash( $_SERVER['HTTP_HOST'] ) ) );
+        if ( '' === $raw ) {
+            return false;
+        }
+        if ( ! preg_match( '/^([a-z0-9.\-]+)(?::[0-9]{1,5})?$/', $raw, $m ) ) {
+            return true;
+        }
+        if ( self::is_own_host( $m[1] ) ) {
+            $needles = array( $raw );
+            $more    = 'abcdefghijklmnopqrstuvwxyz0123456789.-_:';
+        } else {
+            $needles = array_unique( array( $m[1], self::host_sans_www( $m[1] ) ) );
+            $more    = 'abcdefghijklmnopqrstuvwxyz0123456789.-_';
+        }
+        foreach ( $needles as $needle ) {
+            foreach ( array( '//', '\/\/' ) as $lead ) {
+                $find = $lead . $needle;
+                $len  = strlen( $find );
+                for ( $at = stripos( $html, $find ); false !== $at; $at = stripos( $html, $find, $at + 1 ) ) {
+                    $next = strtolower( (string) substr( $html, $at + $len, 1 ) );
+                    if ( '' === $next || false === strpos( $more, $next ) ) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
     public static function is_mobile() {
 
         $rc = self::request_cache();
@@ -2197,11 +2466,23 @@ class EasyOpt_Cache {
      */
     private static function include_cookie_list() {
         static $easyopt_incl_memo = null;
-        if ( null === $easyopt_incl_memo ) {
-            $list = (array) apply_filters( 'easyopt_cache_include_cookies', array() );
-            $easyopt_incl_memo = array_values( array_filter( array_map( 'strval', $list ) ) );
+        if ( null !== $easyopt_incl_memo ) {
+            return $easyopt_incl_memo;
         }
-        return $easyopt_incl_memo;
+        $list = (array) apply_filters( 'easyopt_cache_include_cookies', array() );
+        $list = array_values( array_filter( array_map( 'strval', $list ) ) );
+        // (2.9.0) Remember the answer only from `init` on. The first read used
+        // to come from the settings schema (default_mode() →
+        // htaccess_rewrite_allowed()) while plugins were still loading, before
+        // the currency and language plugins it asks about existed. That empty
+        // answer was kept for the whole request, so the writer never added
+        // "-EUR" and every currency's page overwrote index.html (wp.org report:
+        // CURCY prices wrong a few hours after a clear). Earlier calls are
+        // answered fresh; by `init` every plugin and the theme have loaded.
+        if ( did_action( 'init' ) ) {
+            $easyopt_incl_memo = $list;
+        }
+        return $list;
     }
 
     public static function has_include_cookies() {
@@ -2319,7 +2600,7 @@ class EasyOpt_Cache {
      * @return bool True when a cache file was written.
      */
     public static function store_prefetched_html( $url, $html, $is_mobile = false ) {
-        if ( ! self::is_enabled() ) {
+        if ( ! self::is_enabled() || self::host_serves_pages() ) {
             return false;
         }
         if ( ! is_string( $html ) || strlen( $html ) < 256 ) {
@@ -2335,6 +2616,14 @@ class EasyOpt_Cache {
 
         $parsed = wp_parse_url( $url );
         if ( empty( $parsed ) || empty( $parsed['host'] ) ) {
+            return false;
+        }
+        // (2.9.0, CVE-2026-137005) Only a page of THIS site is ever stored.
+        // The file lands under the webroot and is served as-is, so a body
+        // fetched from any other host would put that host's HTML, scripts
+        // and all, on this site's origin. Refused, not folded onto the home
+        // host: folding would write the foreign page over the real one.
+        if ( ! self::is_own_url( $url ) ) {
             return false;
         }
         $base = self::compute_path_base(
@@ -2472,6 +2761,7 @@ class EasyOpt_Cache {
             self::$root_path . 'js/inline/',
             self::$root_path . 'css/inline/',
             self::$root_path . 'css/',          // *.used.css (top level only)
+            self::$root_path . 'css/lazy/',     // (2.9.0) lazy-background stylesheet copies
         );
 
         $deleted = 0;

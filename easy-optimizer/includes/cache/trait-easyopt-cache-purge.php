@@ -879,6 +879,78 @@ trait EasyOpt_Cache_Purge_Trait {
         self::clear_learned_url( $url );
     }
 
+    /**
+     * (2.9.0, CVE-2026-137005) Delete cache folders of hosts this site does
+     * not answer to.
+     *
+     * Before 2.9.0 the preloader could be made to store another host's HTML
+     * under <root>/<that-host>/, where the web server hands it to anyone who
+     * asks for the path, cache on or off. The writers no longer do that; this
+     * removes what an earlier version may have left. Run once per update by
+     * easyopt_finalize_install().
+     *
+     * Kept: the plugin's own folders, and the folder of every host this site
+     * answers to — the home host, known_cache_hosts(), their www twins —
+     * compared the way compute_path_base() names folders. On multisite a name
+     * outside the first get_sites() page is looked up before it is deleted.
+     * Links are never followed.
+     *
+     * @since 2.9.0
+     * @return string[] Names of the folders removed.
+     */
+    public static function remove_foreign_host_dirs() {
+        if ( '' === self::$root_path ) {
+            self::setup_paths();
+        }
+        $root  = self::$root_path;
+        $items = ( '' !== $root && is_dir( $root ) ) ? @scandir( $root ) : false;
+        if ( false === $items ) {
+            return array();
+        }
+
+        $plugin_dirs = array( 'config', 'css', 'debug', 'js', 'meta', 'min', 'object-cache-config', 'preload-queue', 'selftest', 'slots' );
+        $own         = array();
+        foreach ( array_merge( array( (string) wp_parse_url( home_url(), PHP_URL_HOST ) ), self::known_cache_hosts() ) as $h ) {
+            $own[] = self::folder_host( $h );
+        }
+
+        $removed = array();
+        foreach ( $items as $name ) {
+            if ( '.' === $name || '..' === $name || in_array( $name, $plugin_dirs, true ) ) {
+                continue;
+            }
+            $dir = $root . $name;
+            if ( ! is_dir( $dir ) || is_link( $dir ) ) {
+                continue;
+            }
+            $bare = self::folder_host( $name );
+            if ( '' === $bare || in_array( $bare, $own, true ) ) {
+                continue;
+            }
+            if ( is_multisite() && function_exists( 'get_sites' )
+                && get_sites( array( 'domain__in' => array( $bare, 'www.' . $bare ), 'number' => 1, 'fields' => 'ids' ) ) ) {
+                continue;
+            }
+            self::rmdir_recursive( $dir, true );
+            $removed[] = $name;
+        }
+
+        if ( $removed && class_exists( 'EasyOpt_Debug_Log' ) ) {
+            EasyOpt_Debug_Log::warn( 'cache', sprintf(
+                'Removed %d cache folder(s) for hosts this site does not use: %s',
+                count( $removed ),
+                implode( ', ', array_slice( $removed, 0, 20 ) )
+            ) );
+        }
+        return $removed;
+    }
+
+    /** A host as compute_path_base() names its folder, minus one leading "www.". */
+    private static function folder_host( $host ) {
+        $host = strtolower( preg_replace( '/[^a-z0-9.\-]/i', '', (string) $host ) );
+        return ( 0 === strpos( $host, 'www.' ) ) ? substr( $host, 4 ) : $host;
+    }
+
     /* ───────────────────────────────────────────────
      *  Filesystem helpers
      * ─────────────────────────────────────────────── */
@@ -946,7 +1018,13 @@ trait EasyOpt_Cache_Purge_Trait {
         // triggers: content/theme/plugin changes, a new ATF-font set, or the
         // explicit "Clear used CSS" / "Clear fonts data" buttons. Cached PAGES
         // all live under per-host subdirectories and are still wiped.
-        $keep = array( 'config', '.htaccess', 'index.html', 'css' );
+        //
+        // (2.9.0) object-cache-config.php is the Redis connection the
+        // object-cache drop-in reads. Wiping it with the pages sent the drop-in
+        // to 127.0.0.1:6379 with no password and the easyopt_ prefix after
+        // every full clear — "Redis needs a password" a few hours after
+        // connecting (wp.org report, xCloud with Redis ACL).
+        $keep = array( 'config', '.htaccess', 'index.html', 'css', 'object-cache-config.php' );
 
         if ( ! is_multisite() ) {
             self::rmdir_recursive( self::$root_path, false, $keep );

@@ -77,6 +77,12 @@ class EasyOpt_Images {
     /** True while restore regenerates core's sizes — not a new upload. */
     private static $restoring = false;
 
+    /** This request uploads an image whose sizes the browser makes (WP 7.1+). */
+    private static $browser_sizes = false;
+
+    /** Attachments /finalize completed in this request, queued at shutdown. */
+    private static $after_save = array();
+
     /**
      * Hooks that must exist whether or not the feature is enabled, so that
      * disabling the feature never orphans variants or leaks a restore job.
@@ -115,6 +121,7 @@ class EasyOpt_Images {
         // Auto-optimize new uploads.
         if ( (int) EasyOpt_Config::get( 'easyopt_images_auto', 1 ) ) {
             add_filter( 'wp_generate_attachment_metadata', array( __CLASS__, 'on_generate_metadata' ), 20, 3 );
+            add_filter( 'rest_request_before_callbacks', array( __CLASS__, 'note_browser_sizes' ), 10, 3 );
         }
 
         // Per-image status, Restore and Optimize in the Media Library.
@@ -183,29 +190,61 @@ class EasyOpt_Images {
     /**
      * Queue a freshly uploaded attachment.
      *
-     * WordPress 7.1 fires this filter TWICE — once with context 'create' and
-     * again with 'update'. We act on 'create' only. Acting on both would
-     * enqueue the same attachment twice; the queue would dedupe it by task
-     * hash, but relying on that to paper over a known double-fire is how you
-     * end up debugging it a year later.
+     * Server-side uploads fire this once, with 'create', after core has saved
+     * every size, so we queue right away. Uploads whose sizes the browser
+     * makes (WP 7.1+ block editor, 7.2+ Media Library in Chrome and Edge:
+     * POST /wp/v2/media with generate_sub_sizes=false) fire 'create' before
+     * any size exists and before the "-scaled" copy replaces the original;
+     * /finalize fires 'update' once every size is in. So that 'create' is
+     * skipped, and an 'update' queues an image never attempted — at shutdown,
+     * because /finalize saves the metadata only after this filter returns.
+     * The same 'update' rule covers core finishing the sizes of an upload
+     * that failed half-way (wp_update_image_subsizes()).
      *
-     * We do NOT try to infer from the context whether the browser did the
-     * encoding — the context describes the lifecycle stage, not the encoder,
-     * and it fires identically on a Firefox upload that core processed
-     * server-side. The client-side question is answered by an explicit
-     * marker instead; see did_client_side().
+     * The context says when in an upload this fires, not who encoded the
+     * sizes; did_client_side() is the marker for that.
      */
     public static function on_generate_metadata( $metadata, $attachment_id, $context = 'create' ) {
-        // Restore regenerates sizes through this same filter with 'create'.
+        // Restore regenerates sizes through this same filter.
         // Queueing then would re-optimize (and re-shrink) what was just restored.
-        if ( 'create' !== $context || self::$restoring ) {
+        if ( self::$restoring ) {
             return $metadata;
         }
         if ( ! in_array( (string) get_post_mime_type( $attachment_id ), self::MIME, true ) ) {
             return $metadata;
         }
-        self::enqueue( array( (int) $attachment_id ) );
+        if ( 'create' === $context ) {
+            if ( ! self::$browser_sizes ) {
+                self::enqueue( array( (int) $attachment_id ) );
+            }
+        } elseif ( 'update' === $context && ! self::has_been_attempted( $attachment_id ) ) {
+            if ( ! self::$after_save ) {
+                add_action( 'shutdown', array( __CLASS__, 'enqueue_after_save' ) );
+            }
+            self::$after_save[ (int) $attachment_id ] = true;
+        }
         return $metadata;
+    }
+
+    /**
+     * rest_request_before_callbacks: note an upload whose sizes the browser
+     * makes, by the same test core applies (see on_generate_metadata()).
+     */
+    public static function note_browser_sizes( $response, $handler, $request ) {
+        if ( $request instanceof WP_REST_Request
+            && 'POST' === $request->get_method()
+            && '/wp/v2/media' === untrailingslashit( $request->get_route() )
+            && false === $request['generate_sub_sizes'] ) {
+            self::$browser_sizes = true;
+        }
+        return $response;
+    }
+
+    /** shutdown: queue what /finalize completed, now that core saved its sizes. */
+    public static function enqueue_after_save() {
+        $ids              = array_keys( self::$after_save );
+        self::$after_save = array();
+        self::enqueue( $ids );
     }
 
     /**

@@ -3,7 +3,8 @@
  * Lightweight ring-buffer debug log.
  *
  * Records warnings and errors from Easy Optimizer subsystems into a
- * single file at wp-content/cache/easyopt-logs/debug.log. This lives
+ * single file in wp-content/cache/easyopt-logs/ (debug-<key>.log since
+ * 2.9.0, see file_key()). This lives
  * OUTSIDE the cache directory so clearing the cache never deletes the
  * log. The file is auto-truncated to ~250 KB so it never fills a disk.
  *
@@ -44,7 +45,7 @@ class EasyOpt_Debug_Log {
         // delete the very logs you're trying to read after a cache clear. We
         // use a sibling directory instead so cache clears never touch it.
         $dir        = trailingslashit( WP_CONTENT_DIR ) . 'cache/easyopt-logs';
-        self::$file = $dir . '/debug.log';
+        self::$file = $dir . '/debug-' . self::file_key() . '.log';
 
         // (2.5.5) A settings save invalidates the cached level gate so a
         // long-running process (preload runner) honours a mid-run toggle.
@@ -83,9 +84,68 @@ class EasyOpt_Debug_Log {
             if ( ! file_exists( $htaccess ) ) {
                 @file_put_contents( $htaccess, "Deny from all\n", LOCK_EX );
             }
+            self::write_index( $dir );
         }
         self::$dir_ok = true;
         return true;
+    }
+
+    /**
+     * (2.9.0, CVE-2026-137005 follow-up) The log used to be
+     * easyopt-logs/debug.log: a fixed address whose only guard was an Apache
+     * .htaccess, so on Nginx or IIS anyone could read it. The name now carries
+     * a key worked out from the wp-config secrets: nothing to store, the same
+     * in every process, and the same on every site of a network, which still
+     * shares one log.
+     */
+    private static function file_key() {
+        $secret = function_exists( 'easyopt_preload_secret' ) ? (string) easyopt_preload_secret() : '';
+        if ( '' === $secret ) {
+            $secret = ( defined( 'DB_PASSWORD' ) ? (string) DB_PASSWORD : '' ) . '|' . ( defined( 'DB_NAME' ) ? (string) DB_NAME : '' ) . '|' . __FILE__;
+        }
+        return substr( hash_hmac( 'sha256', 'easyopt-debug-log', $secret ), 0, 24 );
+    }
+
+    /**
+     * (2.9.0) Move a log left at the old fixed address to the keyed name,
+     * ahead of anything the keyed file already holds, and give the folder an
+     * index.php so a server that lists folders cannot show the new name.
+     * Run once after an update by easyopt_update_cleanup().
+     */
+    public static function retire_guessable_file() {
+        if ( '' === self::$file ) {
+            self::init();
+        }
+        $dir = dirname( self::$file );
+        if ( ! is_dir( $dir ) ) {
+            return;
+        }
+        self::write_index( $dir );
+        $old = $dir . '/debug.log';
+        if ( ! file_exists( $old ) ) {
+            return;
+        }
+        if ( ! file_exists( self::$file ) ) {
+            @rename( $old, self::$file );
+        } else {
+            $kept = @file_get_contents( $old );
+            if ( is_string( $kept ) && '' !== $kept ) {
+                $now = @file_get_contents( self::$file );
+                @file_put_contents( self::$file, $kept . ( is_string( $now ) ? $now : '' ), LOCK_EX );
+                self::check_size();
+            }
+        }
+        if ( file_exists( $old ) ) {
+            @unlink( $old );
+        }
+    }
+
+    /** (2.9.0) An empty index.php, so the folder never lists its files. */
+    private static function write_index( $dir ) {
+        $index = $dir . '/index.php';
+        if ( ! file_exists( $index ) ) {
+            @file_put_contents( $index, "<?php\n// Silence is golden.\n", LOCK_EX );
+        }
     }
 
     /* ────────────────────────────────────────────────

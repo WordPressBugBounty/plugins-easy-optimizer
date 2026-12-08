@@ -297,7 +297,9 @@ class EasyOpt_Images_Encoder {
                 imagealphablending( $resized, false );
                 imagesavealpha( $resized, true );
                 imagecopyresampled( $resized, $img, 0, 0, 0, 0, $nw, $nh, $w, $h );
-                imagedestroy( $img );
+                if ( PHP_VERSION_ID < 80000 ) { // A no-op since PHP 8.0, deprecated in 8.5.
+                    imagedestroy( $img );
+                }
                 $img = $resized;
                 $w   = $nw;
                 $h   = $nh;
@@ -313,7 +315,9 @@ class EasyOpt_Images_Encoder {
             // GD maps AVIF speed 0-10 (10 = fastest/largest). 6 is its default.
             imageavif( $img, $dest, $quality, 6 );
         }
-        imagedestroy( $img );
+        if ( PHP_VERSION_ID < 80000 ) {
+            imagedestroy( $img );
+        }
 
         // Return value intentionally discarded — see class docblock rule 1.
         // Validation happens in encode().

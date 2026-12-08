@@ -58,6 +58,18 @@ class EasyOpt_Unused_CSS {
      *  build that removes >1.5M regex dispatches. */
     private static $safelist_regex = null;
 
+    /** (2.9.0) Compiled Exclude Selectors lines of the site only (no built-ins). */
+    private static $user_safelist_regex = null;
+
+    /** (2.9.0) Patterns matched by mention: the site's Exclude Selectors lines
+     *  and filter additions. $safelist_regex is compiled from these. */
+    private static $safelist_extra = array();
+
+    /** (2.9.0) The built-in list as tokens: ['classes' => [name => 1], 'ids' => [...]].
+     *  A built-in class counts as present on the page; it no longer keeps
+     *  every selector that mentions it. */
+    private static $builtin_tokens = array( 'classes' => array(), 'ids' => array() );
+
     /** @var string  Computed server root dir (cached) */
     private static $root_dir_path = '';
 
@@ -78,6 +90,27 @@ class EasyOpt_Unused_CSS {
      *  can match (postid-123, post-123, menu-item-55 …). */
     private static $css_id_universe = null;
 
+    /** @var array|null (2.9.0) Cloud CSS answer for the context being built:
+     *  selector hash => 1 used / 2 first screen. null = local engine. */
+    private static $cloud_v = null;
+
+    /** (2.9.0) Remove: the render's @font-face answer (key => 1 used / 0 unused), or null. */
+    private static $cloud_f = null;
+
+    /** (2.9.0) The characters the render saw on the page, as hex ranges ("20-7e,a0"), or null. */
+    private static $cloud_u = null;
+
+    /** (2.9.0) The site's own Exclude Selectors lines; one found in an @font-face keeps it. */
+    private static $font_keep = array();
+
+    /** @var string (2.9.0) 'remove' or 'critical' while $cloud_v is set. */
+    private static $cloud_mode = 'remove';
+
+    /** @var bool (2.9.0) The context is shared by many URLs (one Used CSS per
+     *  post type): a selector the rendered page did not use may still be used
+     *  by this one, so the page's own classes keep it. */
+    private static $cloud_shared = false;
+
     /* ───────────────────────────────────────────────
      *  Bootstrap – ALWAYS runs (admin + frontend)
      * ─────────────────────────────────────────────── */
@@ -92,6 +125,11 @@ class EasyOpt_Unused_CSS {
         add_action( 'wp_ajax_easyopt_clear_used_css', array( __CLASS__, 'ajax_clear_used_css' ) );
         add_action( 'admin_post_easyopt_clear_used_css', array( __CLASS__, 'handle_clear_used_css' ) );
         add_action( 'admin_notices', array( __CLASS__, 'admin_notices' ) );
+
+        // (2.9.0) Cloud CSS: the cron tick that collects rendered answers.
+        if ( class_exists( 'EasyOpt_Cloud_CSS' ) ) {
+            EasyOpt_Cloud_CSS::init();
+        }
 
         // Auto-clear hooks.
         add_action( 'save_post', array( __CLASS__, 'on_save_post' ), 20, 1 );
@@ -137,13 +175,19 @@ class EasyOpt_Unused_CSS {
             return $html;
         }
 
+        // (2.9.0) Cloud switched on/off or its mode changed since the Used CSS
+        // files were built: they are cleared, once, and rebuild.
+        if ( class_exists( 'EasyOpt_Cloud_CSS' ) ) {
+            EasyOpt_Cloud_CSS::check_flip();
+        }
+
         if ( ! self::is_valid_buffer( $html ) ) {
             return $html;
         }
 
         // (2.8.2) Already processed: a second pass added a second Used CSS
         // block and a second loader.
-        if ( false !== strpos( $html, 'id="easyopt-used-css"' ) ) {
+        if ( false !== strpos( $html, 'id="easyopt-used-css"' ) || false !== strpos( $html, 'id="easyopt-critical-css"' ) ) {
             return $html;
         }
 
@@ -179,6 +223,35 @@ class EasyOpt_Unused_CSS {
 
         if ( ! is_dir( self::$cache_dir ) ) {
             wp_mkdir_p( self::$cache_dir );
+        }
+
+        // ── (2.9.0) Cloud CSS ──
+        // With an answer from the render worker this context is built from it
+        // (Remove or Critical). Without one, a render is asked for and the
+        // local engine serves the page meanwhile, delayed; the answer clears
+        // that file when it lands. Contexts Cloud does not render (cloud_scope)
+        // and renders that are not coming (allowance spent, service off,
+        // failed) use the local engine, delayed, too.
+        self::$cloud_v      = null;
+        self::$cloud_f      = null;
+        self::$cloud_u      = null;
+        self::$cloud_shared = false;
+        $easyopt_cloud      = false;
+        if ( class_exists( 'EasyOpt_Cloud_CSS' ) && EasyOpt_Cloud_CSS::enabled()
+            && self::cloud_scope( self::$page_context ) ) {
+            $easyopt_req_url = class_exists( 'EasyOpt_Cache' ) && method_exists( 'EasyOpt_Cache', 'current_request_url' )
+                ? EasyOpt_Cache::current_request_url()
+                : '';
+            if ( EasyOpt_Cloud_CSS::has_answer( self::$page_context ) ) {
+                $easyopt_cloud      = true;
+                self::$cloud_mode   = EasyOpt_Cloud_CSS::mode();
+                self::$cloud_shared = self::sidecar_applicable();
+                if ( EasyOpt_Cloud_CSS::answer_is_old( self::$page_context ) ) {
+                    EasyOpt_Cloud_CSS::want( self::$page_context, $easyopt_req_url, true );
+                }
+            } else {
+                EasyOpt_Cloud_CSS::want( self::$page_context, $easyopt_req_url );
+            }
         }
 
         $used_css_path   = self::$cache_dir . self::$page_context . '.used.css';
@@ -241,7 +314,24 @@ class EasyOpt_Unused_CSS {
 
         $excluded_stylesheets   = self::get_excluded_stylesheets();
         $passthrough_stylesheets = self::get_passthrough_stylesheets();
-        $behaviour              = EasyOpt_Config::get( 'unused_css_behavior', 'delayed' );
+        // (2.9.0) Remove and Critical need the Cloud render; the local engine
+        // delays the originals, or loads them in the background (Async).
+        $behaviour              = $easyopt_cloud ? ( 'critical' === self::$cloud_mode ? 'async' : 'remove' ) : self::local_behaviour();
+
+        // (2.9.0) Remove: the page's inline <style> blocks join the Used CSS
+        // too, each at its place among the stylesheets, and are emptied — so
+        // the cascade keeps the page's own order and their unused rules go.
+        // The other modes leave inline styles as they are.
+        $easyopt_fold   = 'remove' === $behaviour;
+        $easyopt_items  = $easyopt_fold ? self::ordered_items( $html_clean ) : array();
+        $easyopt_items  = $easyopt_items ? $easyopt_items : $links;
+        $easyopt_inline = array(); // [ full tag, opening tag ] to empty
+        $easyopt_folded = array(); // content hash => 1, for the sidecar
+        $easyopt_known  = ( $easyopt_fold && $used_css_exists ) ? self::load_inline_sigs() : null;
+        $easyopt_base   = class_exists( 'EasyOpt_Cache' ) && method_exists( 'EasyOpt_Cache', 'current_request_url' )
+            ? (string) EasyOpt_Cache::current_request_url()
+            : '';
+        $easyopt_base   = '' !== $easyopt_base ? $easyopt_base : home_url( '/' );
 
         // ── (2.5.2) Selector-union sidecar — shared-type mode only ──
         // In "Process Post Types Only" mode one Used CSS file is shared by
@@ -288,6 +378,12 @@ class EasyOpt_Unused_CSS {
             } elseif ( self::sheets_changed( $sheets_current, $known ) ) {
                 if ( class_exists( 'EasyOpt_Debug_Log' ) ) {
                     EasyOpt_Debug_Log::info( 'rucss', sprintf( 'Stylesheets changed for "%s" since its Used CSS was built — rebuilding.', self::$page_context ) );
+                }
+                // (2.9.0) New CSS needs a new render; until it is back the
+                // rebuild uses the old answer, and the local rules for any
+                // selector it has not seen.
+                if ( $easyopt_cloud ) {
+                    EasyOpt_Cloud_CSS::want( self::$page_context, isset( $easyopt_req_url ) ? $easyopt_req_url : '', true );
                 }
                 if ( self::build_recently_failed() ) {
                     return $html;
@@ -357,6 +453,31 @@ class EasyOpt_Unused_CSS {
             self::extract_used_selectors( $html );
             self::build_excluded_selectors();
 
+            // (2.9.0) The render's answer, and every class and id the rendered
+            // page ever showed (for selectors the answer does not cover).
+            if ( $easyopt_cloud ) {
+                $easyopt_ans = EasyOpt_Cloud_CSS::answer( self::$page_context );
+                if ( null === $easyopt_ans ) {
+                    // Unreadable answer: serve the page untouched, ask again.
+                    EasyOpt_Cloud_CSS::forget( self::$page_context );
+                    return $html;
+                }
+                self::$cloud_v = $easyopt_ans['v'];
+                // (2.9.0) Only the fonts the render saw used. In Critical the
+                // full sheets still load after, with every @font-face in them.
+                self::$cloud_f = ( isset( $easyopt_ans['f'] ) && is_array( $easyopt_ans['f'] ) )
+                    ? $easyopt_ans['f']
+                    : null;
+                self::$cloud_u = ( isset( $easyopt_ans['u'] ) && is_string( $easyopt_ans['u'] ) && '' !== $easyopt_ans['u'] )
+                    ? $easyopt_ans['u']
+                    : null;
+                foreach ( array( 'c' => 'classes', 'i' => 'ids' ) as $easyopt_k => $easyopt_t ) {
+                    foreach ( $easyopt_ans[ $easyopt_k ] as $easyopt_n => $easyopt_one ) {
+                        self::$active_selectors[ $easyopt_t ][ $easyopt_n ] = true;
+                    }
+                }
+            }
+
             // (2.6.4) Begin collecting the CSS class universe for this build —
             // every class token that appears in a class selector across the
             // stylesheets we parse below. Persisted per type and used to keep
@@ -386,7 +507,39 @@ class EasyOpt_Unused_CSS {
         $stylesheets_seen  = 0;       // candidate stylesheets considered
         $css_collected     = 0;       // stylesheets that yielded any CSS
 
-        foreach ( $links as $link ) {
+        foreach ( $easyopt_items as $link ) {
+
+            // (2.9.0) Remove: an inline <style>, in document order.
+            if ( isset( $link['style'] ) ) {
+                $easyopt_css = (string) $link['css'];
+                if ( '' === trim( $easyopt_css )
+                    || self::keep_inline_style( $link['style'], $easyopt_css, $excluded_stylesheets ) ) {
+                    continue;
+                }
+                $easyopt_sig  = md5( $easyopt_css );
+                $easyopt_open = '<style' . $link['style'] . '>';
+                if ( $used_css_exists ) {
+                    // Only a block the file was built from is emptied; one
+                    // that changed since (or was never folded) stays put.
+                    if ( is_array( $easyopt_known ) && isset( $easyopt_known[ $easyopt_sig ] ) ) {
+                        $easyopt_inline[] = array( $link[0], $easyopt_open );
+                    }
+                    continue;
+                }
+                // Elementor's per-post CSS printed inline: kept whole, as its
+                // post-N.css file is.
+                $clean = false !== stripos( $link['style'], 'elementor-post-' ) || self::match_in_array( $easyopt_open, $passthrough_stylesheets )
+                    ? self::passthrough_css( $easyopt_css )
+                    : self::strip_unused( $easyopt_base, $easyopt_css );
+                $easyopt_satts = self::parse_atts( $link['style'] );
+                if ( ! empty( $easyopt_satts['media'] ) && 'all' !== strtolower( $easyopt_satts['media'] ) ) {
+                    $clean = '@media ' . $easyopt_satts['media'] . '{' . $clean . '}';
+                }
+                $used_css_string                .= $clean;
+                $easyopt_inline[]                = array( $link[0], $easyopt_open );
+                $easyopt_folded[ $easyopt_sig ] = 1;
+                continue;
+            }
 
             $full_tag = $link[0];
             $atts_str = isset( $link[1] ) ? $link[1] : '';
@@ -411,7 +564,11 @@ class EasyOpt_Unused_CSS {
             $href_decoded = self::decode_attr( $atts['href'] );
 
             // Already page-specific? Copy it whole rather than filtering it.
-            $is_passthrough = self::match_in_array( $full_tag, $passthrough_stylesheets );
+            // (2.9.0) Not for Cloud Critical: the render saw every one of its
+            // selectors, and a whole post-N.css in the critical block is what
+            // the full sheet, loaded after, is for.
+            $is_passthrough = self::match_in_array( $full_tag, $passthrough_stylesheets )
+                && ! ( null !== self::$cloud_v && 'critical' === self::$cloud_mode );
 
             $stylesheets_seen++;
 
@@ -508,6 +665,11 @@ class EasyOpt_Unused_CSS {
             // neither the kept CSS nor this page refers to.
             $used_css_string = EasyOpt_CSS_Tokenizer::prune_keyframes( $used_css_string, $html );
 
+            // (2.9.0) And the @font-face subsets (unicode-range) for scripts
+            // this page never shows: Cyrillic, Greek, Vietnamese on a Latin page.
+            $used_css_string = self::drop_unused_subsets( $used_css_string, $html, $behaviour );
+            $used_css_string = self::merge_duplicate_faces( $used_css_string );
+
             // (2.6.4) Final structural safety net. Guarantee the buffer we are
             // about to cache and inject is brace-balanced, so a single unclosed
             // block in ANY contributing source — a passthrough builder sheet, a
@@ -596,6 +758,12 @@ class EasyOpt_Unused_CSS {
                 // per-page context keeps only the current set; a shared type
                 // accumulates, since its pages can legitimately differ.
                 self::save_sheet_sigs( $sheets_current, ! self::sidecar_applicable() );
+
+                // (2.9.0) The inline blocks this file holds, so a cache hit
+                // empties exactly those.
+                if ( $easyopt_fold ) {
+                    self::write_file( self::inline_sidecar_path(), wp_json_encode( array_keys( $easyopt_folded ) ) );
+                }
             } else {
                 // Couldn't persist the file — fail safe, don't strip.
                 self::mark_build_failed();
@@ -609,11 +777,23 @@ class EasyOpt_Unused_CSS {
         foreach ( $behaviour_targets as $target_tag ) {
             self::apply_behaviour_to_tag( $target_tag, $behaviour, $html );
         }
+        // (2.9.0) Emptied, not deleted, as WP Rocket does: a script that looks
+        // the block up by its id still finds it.
+        foreach ( $easyopt_inline as $easyopt_pair ) {
+            $html = str_replace( $easyopt_pair[0], $easyopt_pair[1] . '</style>', $html );
+        }
 
         // ── Step 4: Inject used CSS into <head> ──
         if ( $used_css_exists ) {
 
             $method = EasyOpt_Config::get( 'unused_css_method', 'inline' );
+            // (2.9.0) Cloud Critical: always inline (a critical file is one
+            // more download before first paint), under its own id.
+            $easyopt_crit = $easyopt_cloud && 'critical' === self::$cloud_mode;
+            if ( $easyopt_crit ) {
+                $method = 'inline';
+            }
+            $easyopt_id = $easyopt_crit ? 'easyopt-critical-css' : 'easyopt-used-css';
 
             // (2.4.4) Apply the render-time font transform (strip below-fold
             // fonts when Lazyload is on + resolve ATF-gated preloads) to the
@@ -634,13 +814,13 @@ class EasyOpt_Unused_CSS {
                 if ( $served ) {
                     $file_url = add_query_arg( 'ver', $served['ver'], $served['url'] );
                     $output   = '<link rel="preload" href="' . esc_url( $file_url ) . '" as="style" />';
-                    $output  .= '<link rel="stylesheet" id="easyopt-used-css" href="' . esc_url( $file_url ) . '" media="all" />';
+                    $output  .= '<link rel="stylesheet" id="' . $easyopt_id . '" href="' . esc_url( $file_url ) . '" media="all" />';
                 } else {
                     // Couldn't write the served file — inline instead (correct).
-                    $output = '<style id="easyopt-used-css">' . $css . '</style>';
+                    $output = '<style id="' . $easyopt_id . '">' . $css . '</style>';
                 }
             } else {
-                $output = '<style id="easyopt-used-css">' . $css . '</style>';
+                $output = '<style id="' . $easyopt_id . '">' . $css . '</style>';
             }
 
             // (2.8.1) Right after <head>: LCP preload, Used CSS, font preloads.
@@ -650,6 +830,13 @@ class EasyOpt_Unused_CSS {
             // font preloads resolved above stay after the CSS.
             $lcp_links = '';
             if ( preg_match_all( '/<link\b[^>]*data-easyopt-lcp[^>]*>/i', $html, $mm ) && ! empty( $mm[0] ) ) {
+                // (2.9.0) A background hero's preload names the file this CSS
+                // paints (the image CDN's, when it rewrote the url()).
+                if ( class_exists( 'EasyOpt_LCP' ) && method_exists( 'EasyOpt_LCP', 'align_preload_with_css' ) ) {
+                    foreach ( $mm[0] as $i => $lk ) {
+                        $mm[0][ $i ] = EasyOpt_LCP::align_preload_with_css( $lk, $css );
+                    }
+                }
                 $lcp_links = implode( '', $mm[0] );
                 $html      = preg_replace( '/<link\b[^>]*data-easyopt-lcp[^>]*>/i', '', $html );
             }
@@ -768,6 +955,11 @@ class EasyOpt_Unused_CSS {
         if ( class_exists( 'EasyOpt_Fonts' ) && method_exists( 'EasyOpt_Fonts', 'apply_used_css' ) ) {
             $css = EasyOpt_Fonts::apply_used_css( $css, self::fonts_sidecar_type(), $font_links );
         }
+        // (2.9.0) font-display: swap is written into the Used CSS here, not
+        // patched into the served file afterwards (see EasyOpt_Fonts::swap_css()).
+        if ( class_exists( 'EasyOpt_Fonts' ) && method_exists( 'EasyOpt_Fonts', 'swap_css' ) ) {
+            $css = EasyOpt_Fonts::swap_css( $css );
+        }
         if ( class_exists( 'EasyOpt_CDN' ) && (int) EasyOpt_Config::get( 'img_opt', 0 ) ) {
             $css = EasyOpt_CDN::rewrite_css_urls( $css );
         }
@@ -833,18 +1025,19 @@ class EasyOpt_Unused_CSS {
             $parts[] = 'nofonts';
         }
 
-        // CDN-transform inputs. Mirrors EasyOpt_CDN::rewrite_css_urls() +
-        // build_url(): the rewrite runs only when img_opt is on AND the CDN
-        // is delivering AND not over quota; its output depends on the key,
-        // endpoint and the quality/format/width settings.
+        // CDN-transform inputs. Mirrors EasyOpt_CDN::rewrite_css_urls(): the
+        // rewrite runs only when img_opt is on AND Cloud is delivering; its
+        // output depends on the account, endpoint and the quality/format/width
+        // settings. (2.8.2) This read the retired v2.5 CDN's state, so it was
+        // always 'cdn:off' and a Cloud connect or endpoint change never
+        // changed the signature.
         $cdn_active = class_exists( 'EasyOpt_CDN' )
             && (int) EasyOpt_Config::get( 'img_opt', 0 )
-            && EasyOpt_CDN::is_delivering()
-            && ! EasyOpt_CDN::over_quota();
+            && EasyOpt_CDN::any_delivering();
         if ( $cdn_active ) {
             $parts[] = 'cdn:' . md5(
-                (string) EasyOpt_Config::get( 'fluxcdn_api_key', '' )
-                . '|' . EasyOpt_CDN::endpoint()
+                (string) EasyOpt_Config::get( 'cloud_account', '' )
+                . '|' . (string) EasyOpt_Config::get( 'cloud_endpoint', '' )
                 . '|' . (int) EasyOpt_Config::get( 'fluxcdn_quality', 0 )
                 . '|' . (string) EasyOpt_Config::get( 'fluxcdn_format', 'auto' )
                 . '|' . (int) EasyOpt_Config::get( 'fluxcdn_max_width', 2560 )
@@ -914,7 +1107,9 @@ class EasyOpt_Unused_CSS {
             }
 
             if ( $new_tag && $new_tag !== $full_tag ) {
-                $html_ref = str_replace( $full_tag, $new_tag, $html_ref );
+                // (2.9.0) Without JavaScript the onload never runs: the
+                // untouched tag in <noscript> loads the sheet for them.
+                $html_ref = str_replace( $full_tag, $new_tag . '<noscript>' . $full_tag . '</noscript>', $html_ref );
             }
         }
     }
@@ -1396,8 +1591,7 @@ class EasyOpt_Unused_CSS {
      * and get no sidecar overhead.
      */
     private static function sidecar_applicable() {
-        if ( ! class_exists( 'EasyOpt_Config' )
-             || ! (int) EasyOpt_Config::get( 'unused_css_post_types_only', 1 ) ) {
+        if ( ! self::shared_type( 'terms' ) ) {
             return false;
         }
         if ( '' === self::$page_context || '' === self::$cache_dir ) {
@@ -1407,7 +1601,8 @@ class EasyOpt_Unused_CSS {
         if ( 'front' === $base || 'home' === $base || 0 === strpos( $base, 'page-' ) ) {
             return false;
         }
-        return true;
+        // (2.9.0) Cloud Remove: posts and products are per URL here.
+        return ! preg_match( '/-\d+$/', $base );
     }
 
     private static function selector_sidecar_path() {
@@ -1630,14 +1825,40 @@ class EasyOpt_Unused_CSS {
         if ( ! $separate_mobile || $is_mobile_req ) {
             self::$safelist_patterns[] = '.ast-header-break-point';
         }
+        $builtin = self::$safelist_patterns;
 
-        $user = EasyOpt_Config::get( 'unused_css_exclude_selectors', '' );
+        $user            = EasyOpt_Config::get( 'unused_css_exclude_selectors', '' );
+        self::$font_keep = array();
         if ( ! empty( $user ) ) {
             $lines = array_filter( array_map( 'trim', explode( "\n", $user ) ) );
             self::$safelist_patterns = array_merge( self::$safelist_patterns, $lines );
+            self::$font_keep         = array_values( $lines );
         }
 
         self::$safelist_patterns = apply_filters( 'easyopt_rucss_excluded_selectors', self::$safelist_patterns );
+
+        // (2.9.0) Built-in entries become tokens. Matched by mention, `.active`
+        // kept `.any-widget .active` on every page, and `.elementor-nav-menu`
+        // or `.animated` kept whole libraries: 102 KB of rules for markup a
+        // live page never had. Now a built-in class (or id) only counts as
+        // present, so `.menu-toggle.toggled` is kept while the page has a
+        // .menu-toggle, and `.tabs-widget .active` is not when it has no
+        // .tabs-widget. The site's own lines, and anything a filter adds,
+        // still keep every selector that mentions them.
+        self::$builtin_tokens = array( 'classes' => array(), 'ids' => array() );
+        self::$safelist_extra = array();
+        $builtin_set          = array_flip( array_map( 'strval', $builtin ) );
+        foreach ( self::$safelist_patterns as $easyopt_excl ) {
+            $easyopt_excl = (string) $easyopt_excl;
+            if ( '' === $easyopt_excl ) {
+                continue;
+            }
+            if ( isset( $builtin_set[ $easyopt_excl ] ) && preg_match( '/^([.#])([A-Za-z0-9_-]+)$/', $easyopt_excl, $easyopt_tm ) ) {
+                self::$builtin_tokens[ '.' === $easyopt_tm[1] ? 'classes' : 'ids' ][ $easyopt_tm[2] ] = 1;
+                continue;
+            }
+            self::$safelist_extra[] = $easyopt_excl;
+        }
 
         // (2.5.4 / perf #18) Pre-compile: every pattern was individually
         // preg_quote()d + preg_match()ed per selector; a single alternation
@@ -1647,7 +1868,7 @@ class EasyOpt_Unused_CSS {
         // changes always take effect.
         self::$safelist_regex = null;
         $easyopt_quoted = array();
-        foreach ( self::$safelist_patterns as $easyopt_excl ) {
+        foreach ( self::$safelist_extra as $easyopt_excl ) {
             $easyopt_excl = (string) $easyopt_excl;
             if ( '' !== $easyopt_excl ) {
                 $easyopt_quoted[] = preg_quote( $easyopt_excl, '#' );
@@ -1655,6 +1876,18 @@ class EasyOpt_Unused_CSS {
         }
         if ( ! empty( $easyopt_quoted ) ) {
             self::$safelist_regex = '#(' . implode( '|', $easyopt_quoted ) . ')' . self::SAFELIST_BOUNDARY . '#';
+        }
+
+        // (2.9.0) The site's own lines alone, for Cloud Critical.
+        self::$user_safelist_regex = null;
+        $easyopt_user_q            = array();
+        foreach ( self::$font_keep as $easyopt_excl ) {
+            if ( '' !== (string) $easyopt_excl ) {
+                $easyopt_user_q[] = preg_quote( (string) $easyopt_excl, '#' );
+            }
+        }
+        if ( ! empty( $easyopt_user_q ) ) {
+            self::$user_safelist_regex = '#(' . implode( '|', $easyopt_user_q ) . ')' . self::SAFELIST_BOUNDARY . '#';
         }
     }
 
@@ -1902,6 +2135,11 @@ class EasyOpt_Unused_CSS {
 
             if ( isset( $item['css'] ) ) {
 
+                // (2.9.0) Remove: an @font-face the render saw unused.
+                if ( ! isset( $item['selectors'] ) && null !== self::$cloud_f && self::font_face_unused( $item['css'] ) ) {
+                    continue;
+                }
+
                 $should_render = ! isset( $item['selectors'] ) || 0 !== count(
                     array_filter(
                         $item['selectors'],
@@ -1939,6 +2177,458 @@ class EasyOpt_Unused_CSS {
         }
 
         return implode( '', $rendered );
+    }
+
+    /**
+     * (2.9.0) Remove: is this @font-face one the render reported unused?
+     * Kept when the render never saw it (another stylesheet, an older
+     * worker), when its key cannot be read, or when one of the site's own
+     * Exclude Selectors lines appears in it (a font name such as Roboto, or
+     * part of its file name).
+     */
+    private static function font_face_unused( $css ) {
+        if ( 0 !== stripos( ltrim( (string) $css ), '@font-face' ) ) {
+            return false;
+        }
+        $key = self::font_face_key( $css );
+        if ( null === $key || ! isset( self::$cloud_f[ $key ] ) || ( (int) self::$cloud_f[ $key ] & 1 ) ) {
+            return false;
+        }
+        foreach ( self::$font_keep as $line ) {
+            if ( '' !== $line && false !== stripos( (string) $css, $line ) ) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * (2.9.0) Drop the @font-face rules whose unicode-range holds no character
+     * this page shows. Google Fonts and many themes list one face per script
+     * (latin, latin-ext, cyrillic, greek, vietnamese…). A browser downloads
+     * only the faces the page needs, but every rule still sat in the Used CSS.
+     *
+     * Kept: a face with no unicode-range, one whose range cannot be read, one
+     * that covers the Private Use Area (icon fonts), one an Exclude Selectors
+     * line appears in, and every face when the page's characters are unknown.
+     *
+     * @param string $css       The Used CSS.
+     * @param string $html      The page.
+     * @param string $behaviour 'remove', 'async' or 'delayed'.
+     * @return string
+     */
+    private static function drop_unused_subsets( $css, $html, $behaviour ) {
+        if ( false === stripos( (string) $css, 'unicode-range' ) ) {
+            return $css;
+        }
+        $chars = self::page_chars( $html, $css, $behaviour );
+        if ( null === $chars ) {
+            return $css;
+        }
+        $pua = array( array( 0xE000, 0xF8FF ), array( 0xF0000, 0x10FFFF ) );
+        $out = preg_replace_callback(
+            '/@font-face\s*\{[^{}]*\}/i',
+            function ( $m ) use ( $chars, $pua ) {
+                if ( ! preg_match( '/unicode-range\s*:\s*([^;}]+)/i', $m[0], $r ) ) {
+                    return $m[0];
+                }
+                $ranges = self::parse_unicode_range( $r[1] );
+                if ( null === $ranges || self::ranges_meet( $ranges, $pua ) || self::ranges_meet( $ranges, $chars ) ) {
+                    return $m[0];
+                }
+                foreach ( self::$font_keep as $line ) {
+                    if ( '' !== $line && false !== stripos( $m[0], $line ) ) {
+                        return $m[0];
+                    }
+                }
+                return '';
+            },
+            (string) $css
+        );
+        return is_string( $out ) ? $out : $css;
+    }
+
+    /**
+     * (2.9.0) Of the @font-face rules that describe the same face (family,
+     * weight, style, stretch and unicode-range), keep only the last: that is
+     * the one the browser uses. A theme and Elementor both declaring Roboto,
+     * or two plugins each bundling Font Awesome, left every copy in the Used
+     * CSS. Top-level rules only: one inside @media applies on some screens.
+     *
+     * @param string $css The Used CSS.
+     * @return string
+     */
+    private static function merge_duplicate_faces( $css ) {
+        $css = (string) $css;
+        if ( substr_count( strtolower( $css ), '@font-face' ) < 2 ) {
+            return $css;
+        }
+        if ( ! preg_match_all( '#"(?:[^"\\\\]|\\\\.)*"|\'(?:[^\'\\\\]|\\\\.)*\'|/\*.*?\*/|@font-face\s*\{[^{}]*\}|[{}]#is', $css, $m, PREG_OFFSET_CAPTURE ) ) {
+            return $css;
+        }
+        $depth = 0;
+        $faces = array(); // face => [ [offset, length], … ] in order
+        foreach ( $m[0] as $t ) {
+            $tok = $t[0];
+            if ( '{' === $tok ) {
+                ++$depth;
+                continue;
+            }
+            if ( '}' === $tok ) {
+                $depth = max( 0, $depth - 1 );
+                continue;
+            }
+            if ( 0 !== $depth || 0 !== stripos( $tok, '@font-face' ) ) {
+                continue;
+            }
+            $key = self::font_face_key( $tok );
+            if ( null === $key ) {
+                continue;
+            }
+            foreach ( array( 'font-stretch', 'unicode-range' ) as $d ) {
+                $key .= '|' . ( preg_match( '/' . $d . '\s*:\s*([^;}]+)/i', $tok, $v ) ? strtolower( (string) preg_replace( '/\s+/', '', $v[1] ) ) : '' );
+            }
+            $faces[ $key ][] = array( $t[1], strlen( $tok ) );
+        }
+        $drop = array();
+        foreach ( $faces as $list ) {
+            array_pop( $list ); // the last one stays
+            foreach ( $list as $one ) {
+                $drop[] = $one;
+            }
+        }
+        usort( $drop, function ( $a, $b ) {
+            return $b[0] <=> $a[0];
+        } );
+        foreach ( $drop as $one ) {
+            $css = substr_replace( $css, '', $one[0], $one[1] );
+        }
+        return $css;
+    }
+
+    /**
+     * (2.9.0) The characters this page shows, as sorted, merged [lo, hi]
+     * code point ranges, or null (keep every face). Read from the page's HTML
+     * text, the render's answer (text scripts add too) and the `content`
+     * strings of the kept CSS.
+     *
+     * Null for a Used CSS file many pages share, and in Remove from a render
+     * that did not report characters: the full stylesheets never load there
+     * to bring a dropped face back.
+     */
+    private static function page_chars( $html, $css, $behaviour ) {
+        if ( self::sidecar_applicable() ) {
+            return null;
+        }
+        $all = self::html_chars( $html );
+        if ( null === $all ) {
+            return null;
+        }
+        if ( null !== self::$cloud_v ) {
+            if ( null !== self::$cloud_u ) {
+                $more = self::parse_hex_ranges( self::$cloud_u );
+                if ( null === $more ) {
+                    return null;
+                }
+                $all = array_merge( $all, $more );
+            } elseif ( 'remove' === $behaviour ) {
+                self::ask_for_chars();
+                return null;
+            }
+        }
+        $more = self::css_content_chars( $css );
+        if ( null === $more ) {
+            return null;
+        }
+        // Control characters (tabs, line breaks) are never drawn with a font,
+        // yet Google's "symbols" subset lists U+0001-000C and was kept on every page.
+        $out = array();
+        foreach ( self::merge_ranges( array_merge( $all, $more ) ) as $r ) {
+            foreach ( array( array( 0x20, 0x7E ), array( 0xA0, 0x10FFFF ) ) as $drawn ) {
+                $lo = max( $r[0], $drawn[0] );
+                $hi = min( $r[1], $drawn[1] );
+                if ( $lo <= $hi ) {
+                    $out[] = array( $lo, $hi );
+                }
+            }
+        }
+        return $out ? $out : null;
+    }
+
+    /**
+     * (2.9.0) Remove keeps every font subset when the render's answer lists
+     * no characters (rendered before worker 1.3.0). Ask for this page again,
+     * once: only answers stored before this check first ran are asked for, so
+     * a worker that still sends none is not asked over and over. The page
+     * keeps its current answer until the new one lands.
+     */
+    private static function ask_for_chars() {
+        if ( ! class_exists( 'EasyOpt_Cloud_CSS' ) || ! method_exists( 'EasyOpt_Cloud_CSS', 'answer_time' ) ) {
+            return;
+        }
+        $since = (int) get_option( 'easyopt_cloud_css_chars_since', 0 );
+        if ( ! $since ) {
+            $since = time();
+            update_option( 'easyopt_cloud_css_chars_since', $since, false );
+        }
+        $t = EasyOpt_Cloud_CSS::answer_time( self::$page_context );
+        if ( $t && $t < $since && class_exists( 'EasyOpt_Cache' ) && method_exists( 'EasyOpt_Cache', 'current_request_url' ) ) {
+            EasyOpt_Cloud_CSS::want( self::$page_context, (string) EasyOpt_Cache::current_request_url(), true );
+        }
+    }
+
+    /** (2.9.0) The characters of the page's text, placeholders and input values; null when not UTF-8. */
+    private static function html_chars( $html ) {
+        $html = preg_replace( '#<!--.*?-->|<(script|style|noscript|template)\b[^>]*>.*?</\1\s*>#is', ' ', (string) $html );
+        if ( null === $html ) {
+            return null;
+        }
+        $attr = '';
+        if ( preg_match_all( '#\s(?:placeholder|value)\s*=\s*(?:"([^"]*)"|\'([^\']*)\')#i', $html, $m, PREG_SET_ORDER ) ) {
+            foreach ( $m as $one ) {
+                $attr .= ' ' . ( isset( $one[2] ) ? $one[2] : $one[1] );
+            }
+        }
+        $text = html_entity_decode( strip_tags( $html ) . $attr, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+        return self::cps_ranges( $text );
+    }
+
+    /** (2.9.0) Each distinct code point of a UTF-8 string as a [c, c] range; null when not UTF-8 or too varied. */
+    private static function cps_ranges( $text ) {
+        $text  = (string) $text;
+        $out   = array();
+        $ascii = (string) preg_replace( '/[\x80-\xFF]+/', '', $text );
+        foreach ( count_chars( $ascii, 1 ) as $b => $n ) {
+            $out[] = array( $b, $b );
+        }
+        if ( strlen( $ascii ) === strlen( $text ) ) {
+            return $out;
+        }
+        if ( false === preg_match_all( '/[^\x00-\x7F]/u', $text, $m ) ) {
+            return null;
+        }
+        $seen = array_flip( $m[0] );
+        if ( count( $seen ) > 20000 ) {
+            return null;
+        }
+        foreach ( $seen as $ch => $one ) {
+            $c     = self::utf8_ord( (string) $ch );
+            $out[] = array( $c, $c );
+        }
+        return $out;
+    }
+
+    /** (2.9.0) The code point of one UTF-8 character. */
+    private static function utf8_ord( $ch ) {
+        $b = array_values( (array) unpack( 'C*', (string) $ch ) );
+        switch ( count( $b ) ) {
+            case 1:
+                return $b[0];
+            case 2:
+                return ( ( $b[0] & 0x1F ) << 6 ) | ( $b[1] & 0x3F );
+            case 3:
+                return ( ( $b[0] & 0x0F ) << 12 ) | ( ( $b[1] & 0x3F ) << 6 ) | ( $b[2] & 0x3F );
+            default:
+                return ( ( $b[0] & 0x07 ) << 18 ) | ( ( $b[1] & 0x3F ) << 12 ) | ( ( $b[2] & 0x3F ) << 6 ) | ( $b[3] & 0x3F );
+        }
+    }
+
+    /**
+     * (2.9.0) The characters in the quoted strings of `content` and `quotes`
+     * in the kept CSS (an arrow or a bullet drawn by ::before), escapes read.
+     * Null when a string is not UTF-8.
+     */
+    private static function css_content_chars( $css ) {
+        if ( ! preg_match_all( '/(?:content|quotes)\s*:\s*([^;}]*)/i', (string) $css, $m ) ) {
+            return array();
+        }
+        $out = array();
+        foreach ( $m[1] as $v ) {
+            if ( ! preg_match_all( '/"((?:[^"\\\\]|\\\\.)*)"|\'((?:[^\'\\\\]|\\\\.)*)\'/s', $v, $q, PREG_SET_ORDER ) ) {
+                continue;
+            }
+            foreach ( $q as $one ) {
+                $str = isset( $one[2] ) ? $one[2] : $one[1];
+                if ( false === preg_match_all( '/\\\\([0-9a-fA-F]{1,6})\s?|\\\\(.)|(.)/su', $str, $cs, PREG_SET_ORDER ) ) {
+                    return null;
+                }
+                foreach ( $cs as $c ) {
+                    $cp    = '' !== $c[1] ? hexdec( $c[1] ) : self::utf8_ord( isset( $c[3] ) ? $c[3] : $c[2] );
+                    $out[] = array( $cp, $cp );
+                }
+            }
+        }
+        return $out;
+    }
+
+    /** (2.9.0) "20-7e,a0,2019" (the render's answer) as [lo, hi] ranges; null when malformed. */
+    private static function parse_hex_ranges( $s ) {
+        $out = array();
+        foreach ( explode( ',', (string) $s ) as $part ) {
+            if ( ! preg_match( '/^([0-9a-f]{1,6})(?:-([0-9a-f]{1,6}))?$/i', trim( $part ), $m ) ) {
+                return null;
+            }
+            $lo = hexdec( $m[1] );
+            $hi = isset( $m[2] ) ? hexdec( $m[2] ) : $lo;
+            if ( $hi < $lo ) {
+                return null;
+            }
+            $out[] = array( $lo, $hi );
+        }
+        return $out;
+    }
+
+    /** (2.9.0) A unicode-range value (U+0400-045F, U+0131, U+4??) as [lo, hi] ranges; null when it cannot be read. */
+    private static function parse_unicode_range( $value ) {
+        $out = array();
+        foreach ( explode( ',', (string) $value ) as $part ) {
+            $part = trim( $part );
+            if ( preg_match( '/^u\+([0-9a-f]{1,6})-([0-9a-f]{1,6})$/i', $part, $m ) ) {
+                $lo = hexdec( $m[1] );
+                $hi = hexdec( $m[2] );
+            } elseif ( preg_match( '/^u\+([0-9a-f]{0,5}\?{1,6})$/i', $part, $m ) && strlen( $m[1] ) <= 6 ) {
+                $lo = hexdec( str_replace( '?', '0', $m[1] ) );
+                $hi = hexdec( str_replace( '?', 'f', $m[1] ) );
+            } elseif ( preg_match( '/^u\+([0-9a-f]{1,6})$/i', $part, $m ) ) {
+                $lo = hexdec( $m[1] );
+                $hi = $lo;
+            } else {
+                return null;
+            }
+            if ( $hi < $lo ) {
+                return null;
+            }
+            $out[] = array( $lo, $hi );
+        }
+        return $out;
+    }
+
+    /** (2.9.0) Sort [lo, hi] ranges and join the ones that touch. */
+    private static function merge_ranges( array $ranges ) {
+        usort( $ranges, function ( $a, $b ) {
+            return $a[0] <=> $b[0];
+        } );
+        $out = array();
+        $n   = 0;
+        foreach ( $ranges as $r ) {
+            if ( $n && $r[0] <= $out[ $n - 1 ][1] + 1 ) {
+                if ( $r[1] > $out[ $n - 1 ][1] ) {
+                    $out[ $n - 1 ][1] = $r[1];
+                }
+            } else {
+                $out[] = $r;
+                ++$n;
+            }
+        }
+        return $out;
+    }
+
+    /** (2.9.0) Does any range in $a overlap a range in $b (sorted and merged)? */
+    private static function ranges_meet( array $a, array $b ) {
+        $n = count( $b );
+        foreach ( $a as $r ) {
+            $lo = 0;
+            $hi = $n;
+            while ( $lo < $hi ) { // the first range in $b that ends at or after $r[0]
+                $mid = ( $lo + $hi ) >> 1;
+                if ( $b[ $mid ][1] < $r[0] ) {
+                    $lo = $mid + 1;
+                } else {
+                    $hi = $mid;
+                }
+            }
+            if ( $lo < $n && $b[ $lo ][0] <= $r[1] ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * (2.9.0) `family|weight|style` of one @font-face rule — normalised exactly
+     * as the render worker does (fluxcss-worker/src/fonts.js faceOf()); both
+     * sides are checked against test/font-key-fixture.json. Null when the rule
+     * names no family.
+     *
+     * @param string $css The whole rule.
+     * @return string|null
+     */
+    public static function font_face_key( $css ) {
+        if ( ! preg_match( '/@font-face\s*\{([^{}]*)\}/i', (string) preg_replace( '#/\*.*?\*/#s', '', (string) $css ), $m ) ) {
+            return null;
+        }
+        $d = array();
+        foreach ( self::font_decls( $m[1] ) as $decl ) {
+            $at = strpos( $decl, ':' );
+            if ( false === $at ) {
+                continue;
+            }
+            $d[ strtolower( trim( substr( $decl, 0, $at ) ) ) ] = trim( substr( $decl, $at + 1 ) );
+        }
+        if ( empty( $d['font-family'] ) ) {
+            return null;
+        }
+        $family = trim( $d['font-family'] );
+        if ( strlen( $family ) >= 2 && ( '"' === $family[0] || "'" === $family[0] ) && substr( $family, -1 ) === $family[0] ) {
+            $family = substr( $family, 1, -1 );
+        }
+        $family = trim( (string) preg_replace( '/\s+/u', ' ', $family ) );
+        $family = function_exists( 'mb_strtolower' ) ? mb_strtolower( $family, 'UTF-8' ) : strtolower( $family );
+        if ( '' === $family ) {
+            return null;
+        }
+        $weight = trim( (string) preg_replace( '/\s+/', ' ', strtolower( $d['font-weight'] ?? '' ) ) );
+        $weight = '' === $weight ? '400' : implode( ' ', array_map( function ( $t ) {
+            return 'normal' === $t ? '400' : ( 'bold' === $t ? '700' : $t );
+        }, explode( ' ', $weight ) ) );
+        $style = strtolower( trim( $d['font-style'] ?? '' ) );
+        if ( '' === $style || 'normal' === $style ) {
+            $style = 'normal';
+        } elseif ( 0 === strpos( $style, 'oblique' ) ) {
+            $style = 'oblique';
+        } else {
+            $style = (string) preg_split( '/\s+/', $style )[0];
+        }
+        return $family . '|' . $weight . '|' . $style;
+    }
+
+    /** Declarations of a block body, split on `;` outside strings and parentheses. */
+    private static function font_decls( $body ) {
+        $out   = array();
+        $cur   = '';
+        $q     = '';
+        $depth = 0;
+        $n     = strlen( $body );
+        for ( $i = 0; $i < $n; $i++ ) {
+            $c = $body[ $i ];
+            if ( '' !== $q ) {
+                $cur .= $c;
+                if ( '\\' === $c && $i + 1 < $n ) {
+                    $cur .= $body[ ++$i ];
+                    continue;
+                }
+                if ( $c === $q ) {
+                    $q = '';
+                }
+                continue;
+            }
+            if ( '"' === $c || "'" === $c ) {
+                $q = $c;
+            } elseif ( '(' === $c ) {
+                $depth++;
+            } elseif ( ')' === $c ) {
+                $depth = max( 0, $depth - 1 );
+            } elseif ( ';' === $c && 0 === $depth ) {
+                $out[] = $cur;
+                $cur   = '';
+                continue;
+            }
+            $cur .= $c;
+        }
+        if ( '' !== trim( $cur ) ) {
+            $out[] = $cur;
+        }
+        return $out;
     }
 
     /**
@@ -2070,7 +2760,31 @@ class EasyOpt_Unused_CSS {
             return true;
         }
 
-        if ( ! empty( self::$safelist_patterns ) ) {
+        // (2.9.0) Cloud Critical: the render saw this selector, so it decides,
+        // with only the site's own Exclude Selectors lines on top. The built-in
+        // list (menus, animations, sliders: classes scripts add) is for the
+        // local engine, which cannot see them; here it put whole menu and
+        // animation rule sets in the first screen (106 of 166 KB on a live
+        // Elementor site). The full sheets load right after, so a state class
+        // the render missed is styled moments later, not lost.
+        if ( null !== self::$cloud_v && 'critical' === self::$cloud_mode ) {
+            $easyopt_h = EasyOpt_Cloud_CSS::hash( $selector['selector'] ?? '' );
+            if ( isset( self::$cloud_v[ $easyopt_h ] ) ) {
+                if ( 0 !== ( (int) self::$cloud_v[ $easyopt_h ] & 2 ) ) {
+                    return true;
+                }
+                if ( null !== self::$user_safelist_regex ) {
+                    foreach ( array( $selector['selector'] ?? '', $selector['plain'] ?? '' ) as $easyopt_t ) {
+                        if ( '' !== $easyopt_t && preg_match( self::$user_safelist_regex, $easyopt_t ) ) {
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            }
+        }
+
+        if ( ! empty( self::$safelist_extra ) ) {
             // (2.7.2) Match the raw selector AND its unescaped form, so an
             // exclusion typed as `md:hidden` protects `.md\:hidden`.
             $texts = array( $selector['selector'] ?? '' );
@@ -2085,7 +2799,7 @@ class EasyOpt_Unused_CSS {
                         return true;
                     }
                 } else {
-                    foreach ( self::$safelist_patterns as $excl ) {
+                    foreach ( self::$safelist_extra as $excl ) {
                         if ( preg_match( '#(' . preg_quote( $excl, '#' ) . ')' . self::SAFELIST_BOUNDARY . '#', $text ) ) {
                             return true;
                         }
@@ -2094,10 +2808,34 @@ class EasyOpt_Unused_CSS {
             }
         }
 
+        // (2.9.0) Cloud CSS: the rendered page's answer decides every selector
+        // it saw. A selector it did not see falls through to the rules below.
+        if ( null !== self::$cloud_v ) {
+            $easyopt_h = EasyOpt_Cloud_CSS::hash( $selector['selector'] ?? '' );
+            if ( isset( self::$cloud_v[ $easyopt_h ] ) ) {
+                $easyopt_f = (int) self::$cloud_v[ $easyopt_h ];
+                if ( 'critical' === self::$cloud_mode ) {
+                    return 0 !== ( $easyopt_f & 2 );
+                }
+                if ( $easyopt_f & 1 ) {
+                    return true;
+                }
+                if ( ! self::$cloud_shared ) {
+                    // (2.9.0) The render saw it unmatched. Only a built-in
+                    // state class (a menu opened, a slider started) can
+                    // still make it apply, and only on markup this page has.
+                    return self::builtin_rescue( $selector );
+                }
+            }
+        }
+
+        // (2.9.0) Every token must be on the page; a built-in class or id
+        // counts as on it, since scripts add those after the HTML is sent.
         foreach ( array( 'classes', 'ids', 'tags' ) as $type ) {
             if ( ! empty( $selector[ $type ] ) ) {
                 foreach ( (array) $selector[ $type ] as $target ) {
-                    if ( ! isset( self::$active_selectors[ $type ][ $target ] ) ) {
+                    if ( ! isset( self::$active_selectors[ $type ][ $target ] )
+                        && ! isset( self::$builtin_tokens[ $type ][ $target ] ) ) {
                         return false;
                     }
                 }
@@ -2105,6 +2843,107 @@ class EasyOpt_Unused_CSS {
         }
 
         return true;
+    }
+
+    /**
+     * (2.9.0) A selector the render saw unmatched, kept when it names at
+     * least one built-in class or id and every other token is on the page.
+     *
+     * @param array $selector Decomposed selector.
+     * @return bool
+     */
+    private static function builtin_rescue( $selector ) {
+        $named = false;
+        foreach ( array( 'classes', 'ids', 'tags' ) as $type ) {
+            foreach ( (array) ( $selector[ $type ] ?? array() ) as $target ) {
+                if ( isset( self::$builtin_tokens[ $type ][ $target ] ) ) {
+                    $named = true;
+                } elseif ( ! isset( self::$active_selectors[ $type ][ $target ] ) ) {
+                    return false;
+                }
+            }
+        }
+        return $named;
+    }
+
+    /**
+     * (2.9.0) What happens to the original stylesheets on this site: 'remove'
+     * or 'async' with Cloud CSS (Remove / Critical), 'delayed' otherwise.
+     */
+    public static function behaviour() {
+        if ( class_exists( 'EasyOpt_Cloud_CSS' ) && EasyOpt_Cloud_CSS::enabled() ) {
+            return 'critical' === EasyOpt_Cloud_CSS::mode() ? 'async' : 'remove';
+        }
+        return self::local_behaviour();
+    }
+
+    /**
+     * (2.9.0) The local engine: 'async' when the site picked Async, else
+     * 'delayed'. With Cloud on, pages it has not rendered are always delayed.
+     */
+    private static function local_behaviour() {
+        if ( class_exists( 'EasyOpt_Cloud_CSS' ) && EasyOpt_Cloud_CSS::enabled() ) {
+            return 'delayed';
+        }
+        return 'async' === EasyOpt_Config::get( 'unused_css_behavior', 'delayed' ) ? 'async' : 'delayed';
+    }
+
+    /**
+     * (2.9.0) Does Cloud render this context? Never for password-protected
+     * posts, attachment pages, or date and author archives. In Remove mode
+     * only single URLs are rendered (front page, blog page, each page, post
+     * and product); shared contexts (archives, and posts on a big blog) use
+     * the local engine.
+     */
+    private static function cloud_scope( $context ) {
+        $base = (string) preg_replace( '/-mobile$/', '', (string) $context );
+        if ( 0 === strpos( $base, 'attachment' )
+            || in_array( $base, array( 'day', 'month', 'year', 'author' ), true ) ) {
+            return false;
+        }
+        $id = preg_match( '/-(\d+)$/', $base, $m ) ? (int) $m[1] : 0;
+        if ( ! $id && is_singular() ) {
+            $id = (int) get_queried_object_id();
+        }
+        if ( $id && '' !== (string) get_post_field( 'post_password', $id ) ) {
+            return false;
+        }
+        if ( 'remove' === EasyOpt_Cloud_CSS::mode() ) {
+            return in_array( $base, array( 'front', 'home' ), true )
+                || (bool) preg_match( '/-\d+$/', $base );
+        }
+        return true;
+    }
+
+    /**
+     * (2.9.0) One Used CSS shared per type ("Process Post Types Only")?
+     * Critical CSS always shares. Remove renders each URL, so post types are
+     * per URL (posts too, unless the site has more than 500), while archives
+     * and attachments stay shared and use the local engine. Without Cloud the
+     * setting decides.
+     *
+     * @param string $what 'terms' (categories, tags, taxonomies) or a post type.
+     */
+    public static function shared_type( $what ) {
+        if ( class_exists( 'EasyOpt_Cloud_CSS' ) && EasyOpt_Cloud_CSS::enabled() ) {
+            if ( 'critical' === EasyOpt_Cloud_CSS::mode() || 'terms' === $what || 'attachment' === $what ) {
+                return true;
+            }
+            return 'post' === $what && self::big_blog();
+        }
+        return ! class_exists( 'EasyOpt_Config' )
+            || (int) EasyOpt_Config::get( 'unused_css_post_types_only', 1 );
+    }
+
+    /** (2.9.0) More than 500 published posts (counted twice a day). */
+    private static function big_blog() {
+        $n = get_transient( 'easyopt_post_count' );
+        if ( false === $n ) {
+            $c = wp_count_posts( 'post' );
+            $n = (int) ( $c->publish ?? 0 );
+            set_transient( 'easyopt_post_count', $n, 12 * HOUR_IN_SECONDS );
+        }
+        return (int) $n > 500;
     }
 
     /* ───────────────────────────────────────────────
@@ -2119,8 +2958,8 @@ class EasyOpt_Unused_CSS {
         // per type (all posts share 'post', all categories share 'category', …)
         // with Pages always generated per-page. OFF → every post / category /
         // tag / taxonomy term is processed separately (its own per-URL context).
-        $shared = ! class_exists( 'EasyOpt_Config' )
-            || (int) EasyOpt_Config::get( 'unused_css_post_types_only', 1 );
+        // (2.9.0) With Cloud CSS this is decided per kind of page (shared_type()).
+        $shared = self::shared_type( 'terms' );
 
         if ( ! empty( $post_id ) ) {
             $pt = get_post_type( $post_id );
@@ -2138,7 +2977,7 @@ class EasyOpt_Unused_CSS {
                 // suffix so variable/grouped/external products invalidate the
                 // same key they were written under.
                 $type = self::wc_product_type_suffix( (int) $post_id, $type );
-                if ( ! $shared ) {
+                if ( ! self::shared_type( (string) $pt ) ) {
                     $type .= '-' . (int) $post_id;
                 }
             }
@@ -2160,7 +2999,7 @@ class EasyOpt_Unused_CSS {
             $type = $pt ? $pt : 'single';
             $type = self::wc_product_type_suffix( (int) get_the_ID(), $type );
 
-            if ( ! $shared ) {
+            if ( ! self::shared_type( (string) $pt ) ) {
                 $type .= '-' . (int) get_the_ID();
             }
         } elseif ( $wp_query->is_category ) {
@@ -2205,6 +3044,13 @@ class EasyOpt_Unused_CSS {
      * filter to add custom hosts.
      */
     private static function fetch_external_css( $url ) {
+
+        // (2.9.0) `//fonts.googleapis.com/…` (themes print it so): the request
+        // failed for want of a scheme, so the sheet was never read and Remove
+        // left it in place, render-blocking.
+        if ( 0 === strpos( (string) $url, '//' ) ) {
+            $url = 'https:' . $url;
+        }
 
         $host = wp_parse_url( $url, PHP_URL_HOST );
         if ( empty( $host ) ) {
@@ -2293,6 +3139,102 @@ class EasyOpt_Unused_CSS {
             return false;
         }
         return true;
+    }
+
+    /* ───────────────────────────────────────────────
+     *  (2.9.0) Remove: inline <style> blocks
+     * ─────────────────────────────────────────────── */
+
+    /**
+     * Inline blocks left in place, by their attributes (WP Rocket's list):
+     * plugins whose script reads or rewrites the block, or whose content
+     * changes on every request.
+     */
+    const KEEP_INLINE_ATTS = array(
+        'rocket-lazyload-inline-css', 'divi-style-parent-inline-inline-css', 'gsf-custom-css',
+        'extra-style-inline-inline-css', 'woodmart-inline-css-inline-css', 'woodmart_shortcodes-custom-css',
+        'rs-plugin-settings-inline-css', 'divi-style-inline-inline-css', 'tcb-post-list-dynamic-style',
+        'n2-ss-', 'wpcf7-', 'siteorigin-panels-layouts-footer', 'xstore-inline-css-inline-css',
+        'assets.reviews.io', 'ezoicCSS', 'stk-', 'rocket-lazyrender-inline-css', 'umsMapStyles_',
+        'trx_addons-inline-styles-inline-css', 'greyd-custom-styles-footer',
+        // Ours, and blocks marked to be left alone.
+        'easyopt', 'data-no-optimize',
+    );
+
+    /** …and by their content (WP Rocket's list): per-render ids and classes. */
+    const KEEP_INLINE_CONTENT = array(
+        '.wp-container-', '.wp-elements-', '#wpv-expandable-', '.custom-content-', '#thb-', '.et_pb_text_dap_',
+        '#gdlr-core-shape-divider', '#ultib3-', '.uvc-wrap-', '.jet-listing-dynamic-post-', '.vcex_',
+        '.wprm-advanced-list-', '.adsslot_', '.jnews_', '.cp-info-bar.content-', '#stockie-custom-',
+        '#ohio-custom-', '.uid-', '#wpfMainWrapper', '#penci_', '#penci-', '.wpbs_s', '#apcore_', '#apress_',
+        '#zolo_', '.extended-products-grid#style-', '.preloader#style-preloader-', '.thegem-heading-',
+        '.thegem-button-', '.thegem-custom-', '.thegem-popup-', '#pattern-', '#thegem-video-frame-', '#thegem-',
+        '.qwery_inline_', '.dcgd_submit_button', '.irs-bar', '.gallery-grid-', '.cmplz-hidden', '#sqbquizouter',
+        '#start_sqbquizouter', '.flo-header--', '.trx_addons_inline_', '.wpp-cardview-compact', '.e-loop-item-',
+        '.tiered-pricing-plain-text', '.vc_cta3_content-container', '.vc_btn-gradient-btn-',
+        '.et_pb_de_mach_title_', '.et_pb_dmach_section_', 'img#wpstats', '.ti-widget',
+    );
+
+    /**
+     * Stylesheet <link>s and inline <style> blocks in document order. A link
+     * is shaped like the plain link match ([0] tag, [1] attributes); a style
+     * has [0] tag, 'style' (its attributes) and 'css'. Blocks inside
+     * <noscript>, <template>, <textarea> or inline <svg>, and anything
+     * inside a <script>, are not the page's CSS and are left out.
+     *
+     * @param string $html_clean Page without comments.
+     * @return array Empty when the page could not be read.
+     */
+    private static function ordered_items( $html_clean ) {
+        $work = (string) preg_replace( '#<(noscript|template|textarea|svg)\b[^>]*>.*?</\1\s*>#is', '', (string) $html_clean );
+        if ( ! preg_match_all( '#<script\b[^>]*>.*?</script\s*>|<link\b([^>]*?)\/?>|<style\b([^>]*)>(.*?)</style\s*>#is', $work, $m, PREG_SET_ORDER ) ) {
+            return array();
+        }
+        $out = array();
+        foreach ( $m as $one ) {
+            if ( 0 === stripos( $one[0], '<script' ) ) {
+                continue;
+            }
+            if ( 0 === stripos( $one[0], '<link' ) ) {
+                $out[] = array( $one[0], $one[1] );
+                continue;
+            }
+            $out[] = array( 0 => $one[0], 'style' => $one[2], 'css' => $one[3] );
+        }
+        return $out;
+    }
+
+    /** Should this inline block stay where it is? */
+    private static function keep_inline_style( $attrs, $css, array $excluded ) {
+        $atts = self::parse_atts( $attrs );
+        if ( ! empty( $atts['type'] ) && 'text/css' !== strtolower( trim( $atts['type'] ) ) ) {
+            return true;
+        }
+        // "Exclude stylesheets" lines match an inline block by its tag too.
+        if ( self::match_in_array( '<style' . $attrs . '>', $excluded ) ) {
+            return true;
+        }
+        foreach ( (array) apply_filters( 'easyopt_used_css_keep_inline_atts', self::KEEP_INLINE_ATTS ) as $needle ) {
+            if ( '' !== (string) $needle && false !== stripos( $attrs, (string) $needle ) ) {
+                return true;
+            }
+        }
+        foreach ( (array) apply_filters( 'easyopt_used_css_keep_inline_content', self::KEEP_INLINE_CONTENT ) as $needle ) {
+            if ( '' !== (string) $needle && false !== strpos( $css, (string) $needle ) ) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static function inline_sidecar_path() {
+        return self::$cache_dir . self::$page_context . '.inline.json';
+    }
+
+    /** @return array<string,int>|null Hashes of the folded blocks; null when none were recorded. */
+    private static function load_inline_sigs() {
+        $data = json_decode( self::read_file( self::inline_sidecar_path() ), true );
+        return is_array( $data ) ? array_flip( $data ) : null;
     }
 
     /* ───────────────────────────────────────────────
@@ -2521,7 +3463,7 @@ class EasyOpt_Unused_CSS {
      * Resolve a stylesheet URL to an absolute local file path.
      * Returns false for genuinely external URLs (Google Fonts etc.).
      */
-    private static function get_local_path( $url ) {
+    public static function get_local_path( $url ) { // (2.9.0) public: Lazy_Bg's CSS copies
 
         if ( empty( $url ) ) {
             return false;
@@ -2673,7 +3615,7 @@ class EasyOpt_Unused_CSS {
 
             // (2.5.2) Selector-union sidecars accumulated per shared type,
             // and (2.8.0) the stylesheet fingerprints.
-            $selector_sidecars = array_merge( (array) glob( $dir . '*.selectors.json' ), (array) glob( $dir . '*.sheets.json' ) );
+            $selector_sidecars = array_merge( (array) glob( $dir . '*.selectors.json' ), (array) glob( $dir . '*.sheets.json' ), (array) glob( $dir . '*.inline.json' ) );
             if ( $selector_sidecars ) {
                 foreach ( $selector_sidecars as $file ) {
                     if ( is_file( $file ) ) {
@@ -2900,6 +3842,13 @@ class EasyOpt_Unused_CSS {
         $type = self::get_url_type( $post_id );
         if ( '' === $type ) {
             return;
+        }
+
+        // (2.9.0) A page with its own Cloud CSS context has new content: render
+        // it again. A shared post-type context is not re-rendered for every
+        // post saved — its pages' own classes cover new content.
+        if ( class_exists( 'EasyOpt_Cloud_CSS' ) && preg_match( '/^(front|home|page-\d+)$|-\d+$/', $type ) ) {
+            EasyOpt_Cloud_CSS::forget( $type );
         }
 
         $dir = trailingslashit( WP_CONTENT_DIR ) . 'cache/easyopt/css/';

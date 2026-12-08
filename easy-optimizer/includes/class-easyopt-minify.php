@@ -165,7 +165,7 @@ class EasyOpt_Minify {
                     continue;
                 }
                 // Never touch our own injected used-CSS link.
-                if ( false !== stripos( $tag, 'easyopt-used-css' ) ) {
+                if ( false !== stripos( $tag, 'easyopt-used-css' ) || false !== stripos( $tag, 'easyopt-critical-css' ) ) {
                     continue;
                 }
                 if ( self::matches_any( $tag, $excludes ) ) {
@@ -576,7 +576,14 @@ class EasyOpt_Minify {
             $clean = ( is_ssl() ? 'https:' : 'http:' ) . $clean;
         }
         if ( 0 === strpos( $clean, '/' ) && 0 !== strpos( $clean, '//' ) ) {
-            $origin = rtrim( ( is_ssl() ? 'https://' : 'http://' ) . ( isset( $_SERVER['HTTP_HOST'] ) ? (string) wp_unslash( $_SERVER['HTTP_HOST'] ) : wp_parse_url( home_url(), PHP_URL_HOST ) ), '/' );
+            // (2.9.0, CVE-2026-137005) The home URL's host, never the Host
+            // header: the minified copy is keyed by source file alone and
+            // served to every visitor, so a forged header would bake another
+            // domain into its url() and @import targets.
+            $home   = wp_parse_url( home_url() );
+            $origin = ( is_ssl() ? 'https://' : 'http://' )
+                . ( is_array( $home ) && isset( $home['host'] ) ? (string) $home['host'] : '' )
+                . ( is_array( $home ) && isset( $home['port'] ) ? ':' . (int) $home['port'] : '' );
             $clean  = $origin . $clean;
         }
         $slash = strrpos( $clean, '/' );

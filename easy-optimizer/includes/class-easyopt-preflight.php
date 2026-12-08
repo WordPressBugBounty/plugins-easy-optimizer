@@ -72,7 +72,7 @@ class EasyOpt_Preflight {
     /**
      * Run every probe.
      *
-     * @return array{exclude:array<string,string>,layers:string[],notes:string[],warnings:string[]}
+     * @return array{exclude:array<string,string>,owners:array<string,string>,layers:string[],notes:string[],warnings:string[]}
      */
     public static function scan() {
 
@@ -81,6 +81,7 @@ class EasyOpt_Preflight {
         }
 
         $exclude  = array();
+        $owners   = array(); // (2.9.0) key => who owns that job ('' when nobody, e.g. the host can't write files)
         $notes    = array();
         $warnings = array();
         $layers   = array();
@@ -93,6 +94,8 @@ class EasyOpt_Preflight {
                 $reason = __( 'This host does not allow writing to wp-content.', 'easy-optimizer' );
                 $exclude['easyopt_cache']         = $reason;
                 $exclude['easyopt_cache_preload'] = $reason;
+                $owners['easyopt_cache']          = '';
+                $owners['easyopt_cache_preload']  = '';
             }
         } catch ( \Throwable $e ) { /* fail open */ }
 
@@ -117,10 +120,10 @@ class EasyOpt_Preflight {
                             __( '%s caches your pages at the server. Easy Optimizer will clear that cache when you publish.', 'easy-optimizer' ),
                             self::$cache_owning_hosts[ $layer ]
                         );
-                        $exclude['easyopt_cache']                 = $reason;
-                        $exclude['easyopt_cache_preload']         = $reason;
-                        $exclude['easyopt_cache_gzip']            = $reason;
-                        $exclude['easyopt_cache_browser_caching'] = $reason;
+                        foreach ( array( 'easyopt_cache', 'easyopt_cache_preload', 'easyopt_cache_gzip', 'easyopt_cache_browser_caching' ) as $key ) {
+                            $exclude[ $key ] = $reason;
+                            $owners[ $key ]  = self::$cache_owning_hosts[ $layer ];
+                        }
                         break;
                     }
                 }
@@ -145,6 +148,7 @@ class EasyOpt_Preflight {
                     __( '%s is already handling object caching.', 'easy-optimizer' ),
                     $name
                 );
+                $owners['easyopt_object_cache'] = (string) $name;
             }
         } catch ( \Throwable $e ) { /* fail open */ }
 
@@ -162,14 +166,33 @@ class EasyOpt_Preflight {
             if ( class_exists( 'EasyOpt_Compat_LazyLoad' ) && method_exists( 'EasyOpt_Compat_LazyLoad', 'probe' ) ) {
                 $lazy = (array) EasyOpt_Compat_LazyLoad::probe();
                 if ( ! empty( $lazy ) ) {
-                    $reason = sprintf(
-                        /* translators: %s: name of the other plugin. */
-                        __( '%s already lazy-loads your images.', 'easy-optimizer' ),
-                        (string) reset( $lazy )
+                    // Probe labels carry a suffix ("Smush (lazy load)"); the
+                    // owner is the plugin's plain name.
+                    $owner = trim( preg_replace( '/\s*\([^)]*\)\s*$/', '', (string) reset( $lazy ) ) );
+                    // (2.9.0) Iframes and videos used to carry the images
+                    // sentence, so the card said "Lazy Load (iframes) — Smush
+                    // already lazy-loads your images", which explains nothing.
+                    $reasons = array(
+                        'easyopt_lazy_images'  => sprintf(
+                            /* translators: %s: name of the other plugin. */
+                            __( '%s already lazy-loads your images.', 'easy-optimizer' ),
+                            $owner
+                        ),
+                        'easyopt_lazy_iframes' => sprintf(
+                            /* translators: %s: name of the other plugin. */
+                            __( '%s has lazy loading on, so Easy Optimizer leaves embeds to it too. Two lazy loaders on one embed can stop it loading.', 'easy-optimizer' ),
+                            $owner
+                        ),
+                        'easyopt_lazy_videos'  => sprintf(
+                            /* translators: %s: name of the other plugin. */
+                            __( '%s has lazy loading on, so Easy Optimizer leaves videos to it too. Two lazy loaders on one video can stop it loading.', 'easy-optimizer' ),
+                            $owner
+                        ),
                     );
-                    $exclude['easyopt_lazy_images']  = $reason;
-                    $exclude['easyopt_lazy_iframes'] = $reason;
-                    $exclude['easyopt_lazy_videos']  = $reason;
+                    foreach ( $reasons as $key => $reason ) {
+                        $exclude[ $key ] = $reason;
+                        $owners[ $key ]  = $owner;
+                    }
                 }
             }
         } catch ( \Throwable $e ) { /* fail open */ }
@@ -189,6 +212,7 @@ class EasyOpt_Preflight {
                     // competing preload hints do. Excluding all three
                     // switched off features that would have worked fine.
                     $exclude['easyopt_preload_fonts'] = $reason;
+                    $owners['easyopt_preload_fonts']  = trim( preg_replace( '/\s*\([^)]*\)\s*$/', '', (string) reset( $fonts ) ) );
                 }
             }
         } catch ( \Throwable $e ) { /* fail open */ }
@@ -214,10 +238,18 @@ class EasyOpt_Preflight {
                             __( '%s is already doing this.', 'easy-optimizer' ),
                             $label
                         );
+                        $owners[ $key ] = (string) $label;
                     }
                 }
             }
         } catch ( \Throwable $e ) { /* fail open */ }
+
+        // (2.9.0) YouTube preview images are part of iframe lazy loading, so
+        // they can't work while another plugin owns that job.
+        if ( isset( $exclude['easyopt_lazy_iframes'] ) && ! isset( $exclude['easyopt_lazy_youtube'] ) ) {
+            $exclude['easyopt_lazy_youtube'] = $exclude['easyopt_lazy_iframes'];
+            $owners['easyopt_lazy_youtube']  = isset( $owners['easyopt_lazy_iframes'] ) ? $owners['easyopt_lazy_iframes'] : '';
+        }
 
         // ── Site weight. Replaces asking the user their hosting tier, which
         // most users cannot answer correctly. ─────────────────────────────
@@ -239,6 +271,7 @@ class EasyOpt_Preflight {
 
         self::$scan = array(
             'exclude'  => $exclude,
+            'owners'   => $owners,
             'layers'   => $layers,
             'notes'    => $notes,
             'warnings' => $warnings,

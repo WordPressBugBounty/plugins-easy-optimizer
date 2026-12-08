@@ -582,7 +582,30 @@ class EasyOpt_Cache_Preload {
         return class_exists( 'EasyOpt_Loopback' ) ? EasyOpt_Loopback::get( $url, $args ) : wp_remote_get( $url, $args );
     }
 
+    /**
+     * (2.9.0, CVE-2026-137005) Is $url a page of this site? Nothing else is
+     * ever queued, fetched or stored by the preloader: an answer from another
+     * host would be written under the webroot as this site's HTML, and the
+     * fetch itself would carry the preload signature off-site. Fails closed
+     * when EasyOpt_Cache is unavailable.
+     *
+     * @since 2.9.0
+     * @param string $url
+     * @return bool
+     */
+    private static function is_own_url( $url ) {
+        return class_exists( 'EasyOpt_Cache' ) && EasyOpt_Cache::is_own_url( (string) $url );
+    }
+
+    /**
+     * Signed warm URL for $url, or '' when $url is not a page of this site,
+     * so the signature can never be sent to another host. An empty URL makes
+     * the HTTP call fail without connecting anywhere.
+     */
     private static function warm_url( $url, $slot = '', array $extra = array() ) {
+        if ( ! self::is_own_url( $url ) ) {
+            return '';
+        }
         $args = array( 'eopreload' => '1' );
         if ( '' !== (string) $slot ) {
             $args['eoslot'] = (string) $slot;
@@ -1507,7 +1530,7 @@ class EasyOpt_Cache_Preload {
     public static function enqueue_used_css_build( $url, $context, $is_mobile ) {
 
         $url = is_string( $url ) ? trim( $url ) : '';
-        if ( '' === $url || ! self::is_warmable_url( $url ) ) {
+        if ( '' === $url || ! self::is_warmable_url( $url ) || ! self::is_own_url( $url ) ) {
             return false;
         }
         if ( ! (int) EasyOpt_Config::get( 'cache_preload', 0 ) ) {
@@ -1561,6 +1584,10 @@ class EasyOpt_Cache_Preload {
         }
         // (2.5.5) Pages only — see is_warmable_url().
         if ( ! self::may_warm_url( $url ) ) {
+            return;
+        }
+        // (2.9.0, CVE-2026-137005) Pages of this site only.
+        if ( ! self::is_own_url( $url ) ) {
             return;
         }
         if ( ! (int) EasyOpt_Config::get( 'cache_preload', 0 ) ) {
@@ -1755,6 +1782,12 @@ class EasyOpt_Cache_Preload {
 
         if ( '' === $url ) {
             return; // junk task — let the runner DELETE it.
+        }
+        // (2.9.0, CVE-2026-137005) A URL on another host is junk too: queued
+        // by a version before 2.9.0 from a forged Host header, or an off-site
+        // link. Dropped without a request.
+        if ( ! self::is_own_url( $url ) ) {
+            return;
         }
 
         // (2.5.4 / perf #13) Payload-supplied post ID for the optimization
@@ -2073,6 +2106,16 @@ class EasyOpt_Cache_Preload {
             self::governor_record( $gov_ms, $code, 0 );
             $is_mobile = ( 'mobile' === $device );
 
+            // (2.9.0) The host serves pages (WordPress.com): no file can be
+            // written, by design. The render itself was the work (it builds
+            // the page's Used CSS), so the warm is done.
+            if ( class_exists( 'EasyOpt_Cache' ) && EasyOpt_Cache::host_serves_pages() ) {
+                if ( class_exists( 'EasyOpt_Preload_Results' ) ) {
+                    EasyOpt_Preload_Results::confirm( $url, $is_mobile );
+                }
+                return;
+            }
+
             // (a) Live buffer captured this render → it works here. Keep
             //     visitors on the buffer (it optimizes + caches in the page's
             //     real context). This also self-heals a previously-set skip
@@ -2101,16 +2144,36 @@ class EasyOpt_Cache_Preload {
             // (b) Live buffer did NOT write the cache. Either it can't capture
             //     here, or it blanked the response. Get a clean body and cache
             //     it ourselves.
-            $body  = wp_remote_retrieve_body( $response );
-            $blank = ( ! is_string( $body ) || strlen( trim( $body ) ) < 256 );
+            $body = wp_remote_retrieve_body( $response );
 
-            if ( $blank ) {
-                // A 200 with an (almost) empty body means our own output buffer
-                // blanked the page on this site (a theme/host rewrites the
-                // buffer stack). Stop visitors from using the buffer, then
-                // refetch with our buffer disabled to recover the real HTML.
-                self::set_live_buffer_reliable( false );
-                $body = self::refetch_without_buffer( $url, $device, $timeout );
+            // (2.9.0) A 206 holds the one byte we asked for, so it says nothing
+            // about the page, and one short 200 can be a fluke. Before calling
+            // the page blank, ask once for the whole of it, buffer still on.
+            // Before 2.9.0 a 206 here counted as a blank page: on any server
+            // that honours Range, three pages that simply weren't cached in 15
+            // minutes switched optimization off for every visitor for 12 hours.
+            if ( 206 === $code || self::looks_blank( $body ) ) {
+                $full_args = $args;
+                unset( $full_args['headers']['Range'] );
+                $full = self::http_get( $warm_url, $full_args );
+                if ( self::cache_already_written( $url, $is_mobile ) ) {
+                    self::set_live_buffer_reliable( true );
+                    if ( class_exists( 'EasyOpt_Preload_Results' ) ) {
+                        EasyOpt_Preload_Results::confirm( $url, $is_mobile );
+                    }
+                    return;
+                }
+                $full_code = is_wp_error( $full ) ? 0 : (int) wp_remote_retrieve_response_code( $full );
+                $body      = 200 === $full_code ? wp_remote_retrieve_body( $full ) : '';
+
+                if ( 200 === $full_code && self::looks_blank( $body ) ) {
+                    // Two blank bodies in a row: our own output buffer blanks
+                    // the page on this site (a theme/host rewrites the buffer
+                    // stack). Stop visitors from using the buffer, then refetch
+                    // with our buffer disabled to recover the real HTML.
+                    self::set_live_buffer_reliable( false );
+                    $body = self::refetch_without_buffer( $url, $device, $timeout );
+                }
             }
 
             if ( is_string( $body ) && '' !== $body && class_exists( 'EasyOpt_Cache' ) ) {
@@ -2325,6 +2388,12 @@ class EasyOpt_Cache_Preload {
         $headers['Range'] = 'bytes=0-0';
 
         for ( $hop = 0; $hop < 3; $hop++ ) {
+            // (2.9.0, CVE-2026-137005) Never probe a hop that leaves this
+            // site: the probe carries the preload signature. Only the first
+            // hop was host-checked before; the chain ends here as a redirect.
+            if ( ! self::is_own_url( $current ) ) {
+                return array( 'final' => $current, 'ok' => false );
+            }
             $probe_url = self::warm_url( $current );
             $resp      = self::http_get(
                 $probe_url,
@@ -2563,11 +2632,37 @@ class EasyOpt_Cache_Preload {
             return;
         }
 
-        $body  = wp_remote_retrieve_body( $resp );
-        $blank = ( ! is_string( $body ) || strlen( trim( $body ) ) < 256 );
-        if ( $blank ) {
-            self::set_live_buffer_reliable( false );
-            $body = self::refetch_without_buffer( $target_url, $device, $timeout );
+        // (2.9.0) The host serves pages (WordPress.com): rendering was the work.
+        if ( EasyOpt_Cache::host_serves_pages() ) {
+            if ( class_exists( 'EasyOpt_Preload_Results' ) ) {
+                EasyOpt_Preload_Results::confirm( $source_url, $is_mobile );
+            }
+            return;
+        }
+
+        $body = wp_remote_retrieve_body( $resp );
+        if ( self::looks_blank( $body ) ) {
+            // (2.9.0) Ask once more before calling the page blank (see warm_one()).
+            $again = self::http_get( $warm_url, array(
+                'timeout'     => $timeout,
+                'blocking'    => true,
+                'sslverify'   => false,
+                'redirection' => 0,
+                'headers'     => self::build_warm_headers( $device ),
+            ) );
+            if ( self::cache_already_written( $source_url, $is_mobile ) ) {
+                self::set_live_buffer_reliable( true );
+                if ( class_exists( 'EasyOpt_Preload_Results' ) ) {
+                    EasyOpt_Preload_Results::confirm( $source_url, $is_mobile );
+                }
+                return;
+            }
+            $again_code = is_wp_error( $again ) ? 0 : (int) wp_remote_retrieve_response_code( $again );
+            $body       = 200 === $again_code ? wp_remote_retrieve_body( $again ) : '';
+            if ( 200 === $again_code && self::looks_blank( $body ) ) {
+                self::set_live_buffer_reliable( false );
+                $body = self::refetch_without_buffer( $target_url, $device, $timeout );
+            }
         }
         if ( is_string( $body ) && '' !== $body ) {
             // Optimise + store under the SOURCE key (same file as the target).
@@ -2757,7 +2852,8 @@ class EasyOpt_Cache_Preload {
             $url    = (string) ( $td['url'] ?? '' );
             $device = (string) ( $td['device'] ?? '' );
 
-            if ( '' === $url ) {
+            // (2.9.0, CVE-2026-137005) A URL on another host is junk too.
+            if ( '' === $url || ! self::is_own_url( $url ) ) {
                 $done[] = $id; // junk → delete
                 continue;
             }
@@ -2830,7 +2926,9 @@ class EasyOpt_Cache_Preload {
             $redir = (string) curl_getinfo( $ch, CURLINFO_REDIRECT_URL );
             $body  = ( 0 === $errno ) ? curl_multi_getcontent( $ch ) : '';
             curl_multi_remove_handle( $mh, $ch );
-            curl_close( $ch );
+            if ( PHP_VERSION_ID < 80000 ) { // A no-op since PHP 8.0, deprecated in 8.5.
+                curl_close( $ch );
+            }
 
             if ( 0 !== $errno ) {
                 $retry[ $id ] = 'curl error: ' . curl_strerror( $errno );
@@ -2838,7 +2936,12 @@ class EasyOpt_Cache_Preload {
                 continue;
             }
             if ( 200 === $code || 206 === $code ) {
-                if ( is_string( $body ) && '' !== $body && class_exists( 'EasyOpt_Cache' ) ) {
+                if ( class_exists( 'EasyOpt_Cache' ) && EasyOpt_Cache::host_serves_pages() ) {
+                    // (2.9.0) The host serves pages: nothing to optimize into a file.
+                    if ( class_exists( 'EasyOpt_Preload_Results' ) ) {
+                        EasyOpt_Preload_Results::confirm( $info['url'], $info['is_mobile'] );
+                    }
+                } elseif ( is_string( $body ) && '' !== $body && class_exists( 'EasyOpt_Cache' ) ) {
                     $opt = self::optimize_prefetched_html( $info['url'], $body, $info['is_mobile'] );
                     // store_prefetched_html() confirms the results ledger
                     // (C3) after a successful write.
@@ -3002,6 +3105,17 @@ class EasyOpt_Cache_Preload {
      * @param bool   $is_mobile Mobile variant?
      * @return bool
      */
+    /**
+     * (2.9.0) Is a response body too short to be a page? The single test the
+     * blank-page detection uses.
+     *
+     * @param mixed $body
+     * @return bool
+     */
+    private static function looks_blank( $body ) {
+        return ! is_string( $body ) || strlen( trim( $body ) ) < 256;
+    }
+
     private static function cache_already_written( $url, $is_mobile ) {
         if ( ! class_exists( 'EasyOpt_Cache' )
              || ! method_exists( 'EasyOpt_Cache', 'cache_paths_for_url' ) ) {
@@ -3914,6 +4028,13 @@ class EasyOpt_Cache_Preload {
             // the already-canonical form means the warm hits 200 directly.
             $url = self::normalize_collected_url( $url );
             if ( '' === $url ) {
+                return;
+            }
+            // (2.9.0, CVE-2026-137005) Pages of this site only. A permalink a
+            // plugin points at another site (a "links to" plugin, an external
+            // product) is not ours: warming it would store that site's HTML
+            // on this origin.
+            if ( ! self::is_own_url( $url ) ) {
                 return;
             }
             // (2.5.5) Pages only — see is_warmable_url().

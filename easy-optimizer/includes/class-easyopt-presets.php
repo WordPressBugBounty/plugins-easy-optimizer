@@ -76,6 +76,10 @@ class EasyOpt_Presets {
             // (Delay JS, Used CSS, Minify) it disabled only two.
             'easyopt_minify_css'                 => 0,
             'easyopt_minify_js'                  => 0,
+            // (2.9.0) Maximum turns these two on. Governed here too so Safe
+            // and Balanced (and the Safe Mode button) switch them back off.
+            'easyopt_bloat_emojis'               => 0,
+            'easyopt_lazy_youtube'               => 0,
             // Defaults requested for every preset.
             'easyopt_delete_on_uninstall'        => 0,
             'easyopt_log_warnings'               => 0,
@@ -124,9 +128,14 @@ class EasyOpt_Presets {
         // inherits 0 from Safe/Balanced. It can visibly delay icon fonts /
         // FontAwesome ::before glyphs above the fold, so it's no longer part
         // of any preset; users can still enable it manually.
+        // (2.9.0) Plus Disable Emojis and YouTube preview images. The
+        // YouTube preview is part of iframe lazy loading, so pre-flight drops
+        // it whenever another plugin owns lazy loading.
         $maximum = array_replace( $balanced, array(
             'easyopt_unused_css_behavior'        => 'delayed',
             'easyopt_delay_js_exclude_jquery'    => 0,
+            'easyopt_bloat_emojis'               => 1,
+            'easyopt_lazy_youtube'               => 1,
         ) );
 
         if ( 'maximum' === $name ) {
@@ -223,7 +232,7 @@ class EasyOpt_Presets {
         // (2.6.5) Deactivate ONE conflicting plugin from the wizard, so Easy
         // Optimizer can take over its jobs. User-triggered only; the file must
         // be one the wizard offered (validated against
-        // wizard_conflicting_plugins), so this can never be pointed at an
+        // wizard_offerable_plugins), so this can never be pointed at an
         // arbitrary plugin.
         register_rest_route( self::NAMESPACE_V1, '/wizard/deactivate', array(
             'methods'             => 'POST',
@@ -281,56 +290,28 @@ class EasyOpt_Presets {
             }
         }
 
-        // Map excluded keys to the wizard cards they affect, so the UI can say
-        // which feature will stay off without knowing the settings schema.
-        // (2.6.5) Object Cache is deliberately NOT listed here, so it never
-        // appears as a wizard finding — a foreign object-cache drop-in is not
-        // a decision the user makes during setup (it's already installed and
-        // fine), and the line was noise on the one screen where every row must
-        // earn its place. The dashboard Compatibility card still reports it.
-        $labels = array(
-            'easyopt_cache'             => __( 'Page Cache', 'easy-optimizer' ),
-            'easyopt_cache_preload'     => __( 'Cache Preload', 'easy-optimizer' ),
-            'easyopt_lazy_images'       => __( 'Lazy Load', 'easy-optimizer' ),
-            'easyopt_font_display_swap' => __( 'Font optimisation', 'easy-optimizer' ),
-            'easyopt_preload_fonts'     => __( 'Font preloading', 'easy-optimizer' ),
-            'easyopt_unused_css'        => __( 'Remove Unused CSS', 'easy-optimizer' ),
-            'easyopt_minify_css'        => __( 'Minify CSS', 'easy-optimizer' ),
-            'easyopt_minify_js'         => __( 'Minify JavaScript', 'easy-optimizer' ),
-            'easyopt_delay_js'          => __( 'Delay JavaScript', 'easy-optimizer' ),
-        );
-
-        // (2.6.5) Page Cache is the parent toggle — Cache Preload only runs
-        // while it is on. When a foreign page cache owns caching both are
-        // excluded, and listing them both repeats the same sentence. Collapse
-        // the child so the wizard shows one line ("Page Cache") not two.
-        $exclude = (array) $scan['exclude'];
-        if ( array_key_exists( 'easyopt_cache', $exclude ) ) {
-            unset( $exclude['easyopt_cache_preload'] );
+        // (2.9.0) Every job that will stay off, with who owns it, keyed by
+        // setting. The cards mark their own lines from this ("Smush handles
+        // this"), so the wizard never promises a job setup then skips.
+        // Object Cache is left out: it is not on any card, and a foreign
+        // object-cache drop-in is not a setup decision. The dashboard
+        // Compatibility card still reports it.
+        $owners  = ( isset( $scan['owners'] ) && is_array( $scan['owners'] ) ) ? $scan['owners'] : array();
+        $exclude = array();
+        foreach ( (array) $scan['exclude'] as $key => $reason ) {
+            if ( 'easyopt_object_cache' === $key ) {
+                continue;
+            }
+            $exclude[ $key ] = array(
+                'by'     => isset( $owners[ $key ] ) ? (string) $owners[ $key ] : '',
+                'reason' => (string) $reason,
+            );
         }
 
-        $findings = array();
-        foreach ( $exclude as $key => $reason ) {
-            if ( isset( $labels[ $key ] ) ) {
-                $findings[] = array(
-                    'feature' => $labels[ $key ],
-                    'reason'  => (string) $reason,
-                );
-            }
-        }
-
-        // (2.6.5) Per-plugin deactivate rows + the "compatible with X" server
-        // label. Both fail soft — a throw here must never block setup.
-        $plugins = array();
-        $server  = '';
-        try {
-            if ( class_exists( 'EasyOpt_Compat_Conflicts' ) ) {
-                $plugins = EasyOpt_Compat_Conflicts::wizard_conflicting_plugins();
-            }
-            if ( class_exists( 'EasyOpt_Hosting' ) ) {
-                $server = EasyOpt_Hosting::compatible_server_label();
-            }
-        } catch ( \Throwable $e ) { /* fail open */ }
+        // (2.9.0) Whose page cache Easy Optimizer takes over, and the speed
+        // plugins the wizard may offer to deactivate. Both fail soft.
+        $plugins = self::wizard_offerable_plugins();
+        $takes   = self::takes_over_from( (array) $scan['exclude'] );
 
         // (2.6.5) Drop the "your host runs its own cache layer" note from the
         // wizard. Like the object-cache line above and the SiteGround card
@@ -346,13 +327,81 @@ class EasyOpt_Presets {
         }
 
         return rest_ensure_response( array(
-            'ok'       => true,
-            'findings' => $findings,
-            'plugins'  => $plugins,
-            'server'   => $server,
-            'notes'    => array_values( $notes ),
-            'warnings' => array_values( (array) $scan['warnings'] ),
+            'ok'         => true,
+            'exclude'    => (object) $exclude,
+            'takes_over' => (object) $takes,
+            'plugins'    => $plugins,
+            'notes'      => array_values( $notes ),
+            'warnings'   => array_values( (array) $scan['warnings'] ),
         ) );
+    }
+
+    /**
+     * Whose page cache Easy Optimizer will take over (2.9.0).
+     *
+     * A live plugin drop-in is backed up and replaced when our page cache
+     * turns on (EasyOpt_Advanced_Cache::install()), so the wizard can say so
+     * on the Page Cache line. Nothing to say when the pre-flight already
+     * leaves caching to the host, or when the owner can't be named.
+     *
+     * @since 2.9.0
+     * @param array $exclude Pre-flight exclusions (key => reason).
+     * @return array<string,string> easyopt_cache => owner name, or empty.
+     */
+    private static function takes_over_from( $exclude ) {
+        try {
+            if ( isset( $exclude['easyopt_cache'] ) || ! defined( 'WP_CONTENT_DIR' ) || ! class_exists( 'EasyOpt_Advanced_Cache' ) ) {
+                return array();
+            }
+            $dropin = trailingslashit( WP_CONTENT_DIR ) . 'advanced-cache.php';
+            if ( ! file_exists( $dropin )
+                || EasyOpt_Advanced_Cache::is_installed()
+                || ! EasyOpt_Advanced_Cache::dropin_owner_is_live( $dropin ) ) {
+                return array();
+            }
+            $owner = (string) EasyOpt_Advanced_Cache::foreign_dropin_owner( $dropin );
+            if ( '' === $owner || __( 'another caching plugin', 'easy-optimizer' ) === $owner ) {
+                return array();
+            }
+            return array( 'easyopt_cache' => $owner );
+        } catch ( \Throwable $e ) {
+            return array();
+        }
+    }
+
+    /**
+     * Plugins the wizard may offer to deactivate (2.9.0).
+     *
+     * The 2.6.5 list (wizard_conflicting_plugins) plus every full speed
+     * plugin the pre-flight names: one that keeps a job, or whose page cache
+     * we take over. The deactivate route checks against this same list, so a
+     * request can only ever name a plugin the wizard showed.
+     *
+     * @since 2.9.0
+     * @return array<int,array{name:string,file:string,jobs:string[]}>
+     */
+    public static function wizard_offerable_plugins() {
+        $rows = array();
+        try {
+            if ( ! class_exists( 'EasyOpt_Compat_Conflicts' ) ) {
+                return array();
+            }
+            foreach ( EasyOpt_Compat_Conflicts::wizard_conflicting_plugins() as $p ) {
+                $rows[ $p['file'] ] = $p;
+            }
+            if ( class_exists( 'EasyOpt_Preflight' ) ) {
+                $scan  = EasyOpt_Preflight::scan();
+                $names = isset( $scan['owners'] ) ? array_values( (array) $scan['owners'] ) : array();
+                $names = array_merge( $names, array_values( self::takes_over_from( (array) $scan['exclude'] ) ) );
+                foreach ( array_unique( array_filter( array_map( 'strval', $names ) ) ) as $name ) {
+                    $row = EasyOpt_Compat_Conflicts::wizard_speed_plugin( $name );
+                    if ( $row && ! isset( $rows[ $row['file'] ] ) ) {
+                        $rows[ $row['file'] ] = $row + array( 'jobs' => array() );
+                    }
+                }
+            }
+        } catch ( \Throwable $e ) { /* fail open */ }
+        return array_values( $rows );
     }
 
     /**
@@ -386,16 +435,13 @@ class EasyOpt_Presets {
 
     /**
      * Wizard "Skip" — leaves every feature off (the seeded baseline) and
-     * just marks the wizard complete so it isn't shown again. Tracking
-     * consent is recorded from the checkbox if the user toggled it.
+     * just marks the wizard complete so it isn't shown again.
+     *
+     * (2.9.0) Skip never records usage-sharing consent. The checkbox starts
+     * ticked, so reading it here opted in everyone who skipped setup without
+     * touching it. Sharing can be turned on later in Settings.
      */
     public static function rest_wizard_skip( $request ) {
-        if ( class_exists( 'EasyOpt_Tracker' ) ) {
-            $tracking = $request->get_param( 'tracking' );
-            if ( null !== $tracking ) {
-                EasyOpt_Tracker::set_optin( $tracking ? 'yes' : 'no' );
-            }
-        }
         // Even when skipping, enforce the two requested safe defaults so a
         // skipped setup never leaves warning-logging or delete-on-uninstall on.
         EasyOpt_Config::update_many( array(
@@ -421,7 +467,7 @@ class EasyOpt_Presets {
      * because the whole point is to stay inside the setup flow.
      *
      * Safety: the file MUST be one the wizard actually offered
-     * (wizard_conflicting_plugins), so a crafted request can never deactivate
+     * (wizard_offerable_plugins), so a crafted request can never deactivate
      * an unrelated plugin, and a plugin we depend on (SiteGround Optimizer) is
      * excluded from that list. The caller reloads afterwards, which re-runs the
      * pre-flight with the plugin gone — so finishing setup then applies the
@@ -433,10 +479,8 @@ class EasyOpt_Presets {
 
         // Whitelist against what the wizard offered — never trust the file.
         $allowed = array();
-        if ( class_exists( 'EasyOpt_Compat_Conflicts' ) ) {
-            foreach ( EasyOpt_Compat_Conflicts::wizard_conflicting_plugins() as $p ) {
-                $allowed[ $p['file'] ] = true;
-            }
+        foreach ( self::wizard_offerable_plugins() as $p ) {
+            $allowed[ $p['file'] ] = true;
         }
         if ( '' === $file || empty( $allowed[ $file ] ) ) {
             return new WP_Error(

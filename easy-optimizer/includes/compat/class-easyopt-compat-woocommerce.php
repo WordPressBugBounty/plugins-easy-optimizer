@@ -21,6 +21,14 @@
  *     the product page, shop page and related taxonomy archives so stock
  *     badges, counts and "Add to Cart" buttons stay accurate.
  *
+ *     (2.9.0) Only a change the listings show clears the listings. A new
+ *     stock count (every order line) clears the product page alone; the
+ *     shop, home and category pages, with all their pagination, are cleared
+ *     when the product sells out or comes back, when a sale starts or ends,
+ *     or when a REST update changes something a product card shows. Clearing
+ *     them on every order took ~1,000 of 4,500 cached pages on a store with
+ *     1,900 products and 131 categories (chashmah.com).
+ *
  * @package EasyOptimizer
  * @since   2.2.0
  */
@@ -46,14 +54,19 @@ class EasyOpt_Compat_WooCommerce {
         add_filter( 'easyopt_cache_html_cacheable', array( __CLASS__, 'exclude_dynamic_pages' ), 10, 2 );
 
         // ── 2. Vary cache by currency-switcher cookie (when one is active) ──
-        add_filter( 'easyopt_cache_include_cookies', array( __CLASS__, 'register_currency_cookies' ) );
+        // (2.9.0) Registered from easy-optimizer.php at load time instead,
+        // so the cookie list is right before plugins_loaded:20.
 
         // ── 3. Stock change purge ──
         add_action( 'woocommerce_product_set_stock',  array( __CLASS__, 'on_stock_change' ) );
         add_action( 'woocommerce_variation_set_stock', array( __CLASS__, 'on_stock_change' ) );
+        // (2.9.0) Sold out / back in stock: the listings change too.
+        add_action( 'woocommerce_product_set_stock_status',   array( __CLASS__, 'on_stock_status_change' ), 10, 3 );
+        add_action( 'woocommerce_variation_set_stock_status', array( __CLASS__, 'on_stock_status_change' ), 10, 3 );
 
-        // REST inventory sync.
-        add_action( 'woocommerce_rest_insert_product_object', array( __CLASS__, 'on_rest_product_update' ) );
+        // REST inventory sync. (2.9.0) What changed is noted before the save.
+        add_action( 'woocommerce_before_product_object_save', array( __CLASS__, 'note_changes' ) );
+        add_action( 'woocommerce_rest_insert_product_object', array( __CLASS__, 'on_rest_product_update' ), 10, 3 );
 
         // ── 4. Scheduled sale start / end (2.8.2) ──
         add_action( 'wc_after_products_starting_sales', array( __CLASS__, 'on_scheduled_sales' ) );
@@ -102,6 +115,12 @@ class EasyOpt_Compat_WooCommerce {
 
         $cookies = (array) $cookies;
 
+        // (2.9.0) Registered at load time now, so check for WooCommerce here
+        // (init() used to do it before adding the filter).
+        if ( ! class_exists( 'WooCommerce' ) ) {
+            return $cookies;
+        }
+
         // WooCommerce Multi Currency / CURCY (VillaTheme).
         if ( defined( 'WOOMULTI_CURRENCY_VERSION' )
              || defined( 'WOOMULTI_CURRENCY_F_VERSION' )
@@ -141,21 +160,78 @@ class EasyOpt_Compat_WooCommerce {
      * ───────────────────────────────────────────── */
 
     /**
-     * Purge product page + shop page + taxonomy archives when stock changes.
+     * (2.9.0) Product fields a product card in the shop, home or category
+     * pages shows. A REST update that changes none of them clears only the
+     * product page.
+     */
+    const LISTING_PROPS = array(
+        'name', 'slug', 'status', 'catalog_visibility', 'featured', 'menu_order',
+        'price', 'regular_price', 'sale_price', 'date_on_sale_from', 'date_on_sale_to',
+        'image_id', 'category_ids', 'tag_ids', 'short_description', 'stock_status',
+        'average_rating', 'rating_counts', 'review_count', 'attributes', 'parent_id',
+        'post_password', 'date_created',
+    );
+
+    /** (2.9.0) Product id => names of the fields changed in this request. */
+    private static $changed = array();
+
+    /**
+     * A new stock count: only the product page shows it. (2.9.0) Selling out
+     * or coming back in stock clears the listings, in on_stock_status_change().
      *
      * @param \WC_Product $product Product object (passed by WooCommerce).
      */
     public static function on_stock_change( $product ) {
-        self::purge_product_pages( $product );
+        self::purge_product_pages( $product, false );
+    }
+
+    /**
+     * (2.9.0) In stock / out of stock / on backorder changed. A variation
+     * clears its product's page; when the whole product's status changes
+     * WooCommerce fires this again for the product, which clears the listings.
+     *
+     * @param int         $product_id   Product or variation id.
+     * @param string      $stock_status New status.
+     * @param \WC_Product $product      Product object (WooCommerce 3.x+).
+     */
+    public static function on_stock_status_change( $product_id, $stock_status = '', $product = null ) {
+        if ( ! is_object( $product ) && function_exists( 'wc_get_product' ) ) {
+            $product = wc_get_product( $product_id );
+        }
+        $variation = is_object( $product ) && method_exists( $product, 'is_type' ) && $product->is_type( 'variation' );
+        self::purge_product_pages( $product, ! $variation );
+    }
+
+    /**
+     * (2.9.0) Note which fields a save changes, for on_rest_product_update().
+     *
+     * @param \WC_Product $product Product about to be saved.
+     */
+    public static function note_changes( $product ) {
+        if ( ! is_object( $product ) || ! method_exists( $product, 'get_changes' ) || ! method_exists( $product, 'get_id' ) ) {
+            return;
+        }
+        $id = (int) $product->get_id();
+        $was = isset( self::$changed[ $id ] ) ? self::$changed[ $id ] : array();
+        self::$changed[ $id ] = array_values( array_unique( array_merge( $was, array_keys( (array) $product->get_changes() ) ) ) );
     }
 
     /**
      * Purge when a product is created / updated via the WC REST API.
+     * (2.9.0) The listings only when a field they show changed; inventory
+     * syncs that send the same product again, or a new count, clear the
+     * product page alone.
      *
-     * @param \WC_Product $product Product object.
+     * @param \WC_Product $product  Product object.
+     * @param mixed       $request  REST request.
+     * @param bool        $creating True when the product is new.
      */
-    public static function on_rest_product_update( $product ) {
-        self::purge_product_pages( $product );
+    public static function on_rest_product_update( $product, $request = null, $creating = false ) {
+        $id      = is_object( $product ) && method_exists( $product, 'get_id' ) ? (int) $product->get_id() : 0;
+        $changed = isset( self::$changed[ $id ] ) ? self::$changed[ $id ] : null;
+        unset( self::$changed[ $id ] );
+        $listings = $creating || null === $changed || array() !== array_intersect( $changed, self::LISTING_PROPS );
+        self::purge_product_pages( $product, $listings );
     }
 
     /**
@@ -188,9 +264,10 @@ class EasyOpt_Compat_WooCommerce {
      * pages (shop, categories, tags, home) are purged WITH their pagination;
      * the single product page is purged on its own.
      *
-     * @param \WC_Product $product WooCommerce product object.
+     * @param \WC_Product $product  WooCommerce product object.
+     * @param bool        $listings (2.9.0) False: the product page only.
      */
-    private static function purge_product_pages( $product ) {
+    private static function purge_product_pages( $product, $listings = true ) {
 
         if ( ! is_object( $product ) || ! method_exists( $product, 'get_id' ) ) {
             return;
@@ -232,6 +309,13 @@ class EasyOpt_Compat_WooCommerce {
             $queue ? EasyOpt_Cache::queue_url_purge( $url ) : EasyOpt_Cache::clear_url( $url );
         }
 
+        if ( ! $listings ) {
+            if ( class_exists( 'EasyOpt_Debug_Log' ) ) {
+                EasyOpt_Debug_Log::info( 'compat', sprintf( 'WooCommerce product %d stock changed — purged its page.', $product_id ) );
+            }
+            return;
+        }
+
         // Shop page (archive — with pagination).
         if ( function_exists( 'wc_get_page_id' ) ) {
             $shop_id = wc_get_page_id( 'shop' );
@@ -267,7 +351,8 @@ class EasyOpt_Compat_WooCommerce {
 
         // Log.
         if ( class_exists( 'EasyOpt_Debug_Log' ) ) {
-            EasyOpt_Debug_Log::warn(
+            // (2.9.0) Info, not a warning: this is routine.
+            EasyOpt_Debug_Log::info(
                 'compat',
                 sprintf( 'WooCommerce product %d changed — purged product and related pages.', $product_id )
             );

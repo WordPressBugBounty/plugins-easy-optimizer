@@ -50,6 +50,7 @@ class EasyOpt_Settings_Registry {
         $s['easyopt_cache_mode']               = array( 'default' => $default_cache_mode, 'sanitize' => array( __CLASS__, 'sanitize_cache_mode' ), 'type' => 'enum' );
         $s['easyopt_cache_ttl']                = array( 'default' => 0 ) + $int_bool;
         $s['easyopt_cache_separate_mobile']    = array( 'default' => 1 ) + $int_bool;
+        $s['easyopt_cache_visitor_nonces']     = array( 'default' => 0 ) + $int_bool; // (2.9.0) Longer-lasting visitor nonces
         $s['easyopt_cache_logged_in']          = array( 'default' => 0 ) + $int_bool;
         $s['easyopt_cache_logged_in_per_user'] = array( 'default' => 0 ) + $int_bool; // (2.8.0) one copy per user, not per role
         $s['easyopt_cache_preload']            = array( 'default' => 1 ) + $int_bool;
@@ -127,6 +128,9 @@ class EasyOpt_Settings_Registry {
         // the delayed-stylesheet reveal script, so enabling Unused CSS the
         // ordinary way is unaffected.
         $s['easyopt_cloud_unused_css']     = array( 'default' => 0 ) + $int_bool;
+        // (2.9.0) Cloud CSS: 'remove' (Used CSS, originals removed) or
+        // 'critical' (first-screen CSS, originals loaded in the background).
+        $s['easyopt_cloud_css_mode']       = array( 'default' => 'remove', 'sanitize' => array( __CLASS__, 'sanitize_cloud_css_mode' ), 'type' => 'enum' );
         $s['easyopt_cloud_assets_exclude'] = array( 'default' => '' ) + $str_area;
 
         // ── Your own CDN (2.8.0) ──────────────────────────────
@@ -172,7 +176,12 @@ class EasyOpt_Settings_Registry {
         $s['easyopt_delay_js_method']         = array( 'default' => 'delay', 'sanitize' => array( __CLASS__, 'sanitize_delay_js_method' ), 'type' => 'enum' );
         $s['easyopt_delay_js_exclude']        = array( 'default' => '' ) + $str_area;
         $s['easyopt_delay_js_exclude_urls']   = array( 'default' => '' ) + $str_urls;
-        $s['easyopt_delay_js_exclude_jquery'] = array( 'default' => 1 ) + $int_bool;
+        // (2.9.0) Off for new sites (One-click exclusions start empty); an
+        // update keeps the old default of on, see migrate_delay_jquery_default().
+        $s['easyopt_delay_js_exclude_jquery'] = array( 'default' => 0 ) + $int_bool;
+        // (2.9.0) Defer's own, split from the two Delay settings above.
+        $s['easyopt_defer_js_exclude_urls']   = array( 'default' => '' ) + $str_urls;
+        $s['easyopt_defer_js_exclude_jquery'] = array( 'default' => 1 ) + $int_bool;
         $s['easyopt_delay_js_include_inline'] = array( 'default' => '' ) + $str_area;
         // (2.8.0) Ticked one-click exclusion ids, one per line. Empty by
         // default and never filled in for anyone: see EasyOpt_Delay_Oneclick.
@@ -219,6 +228,8 @@ class EasyOpt_Settings_Registry {
         $s['easyopt_add_missing_dims']       = array( 'default' => 0 ) + $int_bool;
         $s['easyopt_dims_exclude']           = array( 'default' => '' ) + $str_area;
         $s['easyopt_lazyload_exclude']       = array( 'default' => '' ) + $str_area;
+        // (2.9.0) Iframes and videos, split from the images list above.
+        $s['easyopt_lazyload_exclude_frames'] = array( 'default' => '' ) + $str_area;
         // (2.5.5) Browser-native lazy loading. On by default: keeps the real
         // src/srcset/sizes on the element so the preload scanner can find
         // them, and drops the JS runtime on most pages. Turn off to restore
@@ -240,35 +251,27 @@ class EasyOpt_Settings_Registry {
         // 90-day snooze; done is set once the user follows through.
         $s['easyopt_review_dismissed_at'] = array( 'default' => 0 ) + $int_bool;
         $s['easyopt_review_done']         = array( 'default' => 0 ) + $int_bool;
+        // (2.9.0) "Not now" on the Pro ask under the speed test: unix
+        // timestamp, hides it for 30 days.
+        $s['easyopt_pro_ask_dismissed_at'] = array( 'default' => 0 ) + $int_bool;
         $s['easyopt_image_exclude']      = array( 'default' => '' ) + $str_area;
         $s['easyopt_elementor_bg_cdn']   = array( 'default' => 0 ) + $int_bool;
 
-        // FluxCDN (2.5.3) — imgproxy-backed image CDN. api_key/verified are
-        // written by the /fluxcdn/connect REST endpoint; verified gates rewriting.
-        $s['easyopt_fluxcdn_api_key']        = array( 'default' => '' ) + $str_text;
-        $s['easyopt_fluxcdn_verified']       = array( 'default' => 0 ) + $int_bool;
-        $s['easyopt_fluxcdn_endpoint']       = array( 'default' => '', 'sanitize' => array( __CLASS__, 'sanitize_fluxcdn_endpoint' ), 'type' => 'string' );
+        // Image transform settings. They keep their fluxcdn_ names from the
+        // v2.5 service; Cloud reads them. (2.8.2) That service's connection
+        // keys (api_key, verified, endpoint, licence, activation, fingerprint,
+        // probe state, transform signature) are gone with it.
         $s['easyopt_fluxcdn_format']         = array( 'default' => 'auto', 'sanitize' => array( __CLASS__, 'sanitize_fluxcdn_format' ), 'type' => 'enum' );
         $s['easyopt_fluxcdn_quality']        = array( 'default' => 0, 'sanitize' => array( __CLASS__, 'sanitize_fluxcdn_quality' ), 'type' => 'int' );
         $s['easyopt_fluxcdn_max_width']      = array( 'default' => 2560, 'sanitize' => array( __CLASS__, 'sanitize_fluxcdn_max_width' ), 'type' => 'int' );
         $s['easyopt_fluxcdn_srcset_resize']  = array( 'default' => 1 ) + $int_bool;
         $s['easyopt_fluxcdn_error_fallback'] = array( 'default' => 1 ) + $int_bool;
-        $s['easyopt_fluxcdn_license_key']    = array( 'default' => '' ) + $str_text;
-        $s['easyopt_fluxcdn_activation_id']  = array( 'default' => '' ) + $str_text;
-        // 2.5.3 hardening: site binding (H4), probe diagnosis (H9),
-        // transform-change purge signature (M9), opt-in query-URL rewriting (M5).
-        $s['easyopt_fluxcdn_fingerprint']    = array( 'default' => '' ) + $str_text;
-        $s['easyopt_fluxcdn_probe_state']    = array( 'default' => '' ) + $str_text;
-        $s['easyopt_fluxcdn_transform_sig']  = array( 'default' => '' ) + $str_text;
-        $s['easyopt_fluxcdn_query_urls']     = array( 'default' => 0 ) + $int_bool;
 
         // FluxPress Adaptive Images v3 (shared endpoint). Written by the
         // /cloud/* REST routes. Additions only — no existing default moves.
-        // The signed-URL map is NOT here: it is derived data with a TTL and
-        // lives in the standalone option easyopt_cloud_map so it never rides
-        // along in EasyOpt_Config::get_all() on every admin render.
+        // (2.8.2) cloud_token, cloud_images_used and cloud_image_cap served
+        // the retired Free Plan and are gone.
         $s['easyopt_cloud_account']          = array( 'default' => '' ) + $str_text;
-        $s['easyopt_cloud_token']            = array( 'default' => '' ) + $str_text;
         $s['easyopt_cloud_endpoint']         = array( 'default' => '', 'sanitize' => array( __CLASS__, 'sanitize_fluxcdn_endpoint' ), 'type' => 'string' );
         $s['easyopt_cloud_plan']             = array( 'default' => '' ) + $str_text;
         $s['easyopt_cloud_key']              = array( 'default' => '' ) + $str_text;
@@ -277,13 +280,6 @@ class EasyOpt_Settings_Registry {
         $s['easyopt_cloud_fingerprint']      = array( 'default' => '' ) + $str_text;
         $s['easyopt_cloud_activation_id']    = array( 'default' => '' ) + $str_text;
         $s['easyopt_cloud_active']           = array( 'default' => 0 ) + $int_bool;
-        // These two omitted 'sanitize' until 2.7.1. Registry::sanitize() falls
-        // through to `return $value` when the callback is missing, so a string
-        // or array from the save endpoint reached the option unchanged and the
-        // allowance maths then ran on it. $int_bool supplies absint like every
-        // other int in this schema.
-        $s['easyopt_cloud_images_used']      = array( 'default' => 0 ) + $int_bool;
-        $s['easyopt_cloud_image_cap']        = array( 'default' => 0 ) + $int_bool;
 
         // ── Prefetch Pages ───────────────────────────────────────────────
         // Keys keep their historical `instant_` names so an upgrade from 2.6.6
@@ -433,7 +429,7 @@ class EasyOpt_Settings_Registry {
             . ( wp_parse_url( $v, PHP_URL_PORT ) ? ':' . (int) wp_parse_url( $v, PHP_URL_PORT ) : '' ) . $path );
     }
 
-    /** FluxCDN endpoint: https URL or empty (empty = built-in default). */
+    /** Cloud endpoint: https URL or empty. */
     public static function sanitize_fluxcdn_endpoint( $v ) {
         $v = is_string( $v ) ? untrailingslashit( trim( $v ) ) : '';
         if ( '' === $v ) {
@@ -530,6 +526,11 @@ class EasyOpt_Settings_Registry {
     /** What to do with original stylesheets after building Used CSS. */
     public static function sanitize_unused_css_behavior( $v ) {
         return self::sanitize_enum( $v, array( 'delayed', 'async', 'remove' ), 'delayed' );
+    }
+
+    /** (2.9.0) Cloud CSS mode. */
+    public static function sanitize_cloud_css_mode( $v ) {
+        return self::sanitize_enum( $v, array( 'remove', 'critical' ), 'remove' );
     }
 
     /** JavaScript optimisation method: 'delay' (until interaction) or 'defer' (native). */

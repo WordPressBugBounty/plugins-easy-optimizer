@@ -274,38 +274,57 @@ if ( $easyopt_ttl > 0 && ( time() - $easyopt_mtime ) > $easyopt_ttl ) {
 // ── HIT — emit headers and serve ────────────────────────────────────────
 $easyopt_last_modified = gmdate( 'D, d M Y H:i:s', $easyopt_mtime ) . ' GMT';
 
+// (2.9.0) Sites whose pages vary by a cookie VALUE (currency / language
+// switchers). Every page there, the default copy included, depends on the
+// cookie, so none may be stored by a CDN or shared cache, and a browser's
+// revalidation must prove it holds the same variant. The weak ETag names the
+// variant file; If-Modified-Since alone could not: a shopper holding the
+// default-currency page who switched to EUR got "304 Not Modified" whenever
+// the EUR file was older, and kept seeing the old currency (wp.org, CURCY).
+$easyopt_cookie_split = ! empty( $easyopt_cfg['include_cookies'] );
+$easyopt_etag         = 'W/"eo-' . dechex( $easyopt_mtime ) . '-' . substr( md5( $easyopt_filename ), 0, 8 ) . '"';
+$easyopt_plain_copy   = ! $easyopt_logged_in && '' === $easyopt_extra_tag && '' === $easyopt_query_tag;
+
 // 304 Not Modified — tiny revalidation, no body sent.
-if ( isset( $_SERVER['HTTP_IF_MODIFIED_SINCE'] ) ) {
-    $easyopt_client_ts = strtotime( (string) $_SERVER['HTTP_IF_MODIFIED_SINCE'] );
-    if ( $easyopt_client_ts && $easyopt_client_ts >= $easyopt_mtime ) {
-        if ( ! headers_sent() ) {
-            header(
-                ( isset( $_SERVER['SERVER_PROTOCOL'] ) ? (string) $_SERVER['SERVER_PROTOCOL'] : 'HTTP/1.1' )
-                . ' 304 Not Modified'
-            );
-            header( 'X-Easy-Optimizer-Cache: HIT-304' );
-            header( 'X-Easy-Optimizer-Source: drop-in' );
-            header( 'Cache-Control: no-cache, must-revalidate' );
-            // (2.5.7) Same variance contract as the 200 path below — a
-            // revalidation must not invite an edge cache to store a variant
-            // it cannot tell apart from the others.
-            $easyopt_vary304 = array( 'Accept-Encoding' );
-            if ( ! empty( $easyopt_cfg['separate_mobile'] ) ) {
-                $easyopt_vary304[] = 'User-Agent';
-            }
-            if ( ! $easyopt_logged_in && '' === $easyopt_extra_tag && '' === $easyopt_query_tag ) {
-                header( 'CDN-Cache-Control: max-age=' . (int) $easyopt_cfg['cdn_max_age'] );
-                header( 'Cache-Tag: ' . $easyopt_host );
-            } else {
-                $easyopt_vary304[] = 'Cookie';
-                header( 'CDN-Cache-Control: no-store' );
-                header( 'Cache-Control: private, no-cache, must-revalidate' );
-            }
-            header( 'Vary: ' . implode( ', ', $easyopt_vary304 ) );
-            header( 'Last-Modified: ' . $easyopt_last_modified );
+$easyopt_not_modified = false;
+if ( isset( $_SERVER['HTTP_IF_NONE_MATCH'] ) ) {
+    // If-None-Match wins over If-Modified-Since (RFC 9110 §13.1.3).
+    $easyopt_not_modified = false !== strpos( (string) $_SERVER['HTTP_IF_NONE_MATCH'], substr( $easyopt_etag, 2 ) );
+} elseif ( isset( $_SERVER['HTTP_IF_MODIFIED_SINCE'] ) && ! $easyopt_cookie_split ) {
+    $easyopt_client_ts    = strtotime( (string) $_SERVER['HTTP_IF_MODIFIED_SINCE'] );
+    $easyopt_not_modified = $easyopt_client_ts && $easyopt_client_ts >= $easyopt_mtime;
+}
+if ( $easyopt_not_modified ) {
+    if ( ! headers_sent() ) {
+        header(
+            ( isset( $_SERVER['SERVER_PROTOCOL'] ) ? (string) $_SERVER['SERVER_PROTOCOL'] : 'HTTP/1.1' )
+            . ' 304 Not Modified'
+        );
+        header( 'X-Easy-Optimizer-Cache: HIT-304' );
+        header( 'X-Easy-Optimizer-Source: drop-in' );
+        header( 'Cache-Control: no-cache, must-revalidate' );
+        // (2.5.7) Same variance contract as the 200 path below — a
+        // revalidation must not invite an edge cache to store a variant
+        // it cannot tell apart from the others.
+        $easyopt_vary304 = array( 'Accept-Encoding' );
+        if ( ! empty( $easyopt_cfg['separate_mobile'] ) ) {
+            $easyopt_vary304[] = 'User-Agent';
         }
-        exit;
+        if ( $easyopt_plain_copy && ! $easyopt_cookie_split ) {
+            header( 'CDN-Cache-Control: max-age=' . (int) $easyopt_cfg['cdn_max_age'] );
+            header( 'Cache-Tag: ' . $easyopt_host );
+        } else {
+            if ( ! $easyopt_plain_copy ) {
+                $easyopt_vary304[] = 'Cookie';
+            }
+            header( 'CDN-Cache-Control: no-store' );
+            header( 'Cache-Control: private, no-cache, must-revalidate' );
+        }
+        header( 'Vary: ' . implode( ', ', $easyopt_vary304 ) );
+        header( 'Last-Modified: ' . $easyopt_last_modified );
+        header( 'ETag: ' . $easyopt_etag );
     }
+    exit;
 }
 
 if ( ! headers_sent() ) {
@@ -342,17 +361,26 @@ if ( ! headers_sent() ) {
     // answer is not to edge-cache these at all. Browser and drop-in caching
     // are unaffected, and sites that never fill in "Cache Query String" never
     // reach this branch.
-    if ( ! $easyopt_logged_in && '' === $easyopt_extra_tag && '' === $easyopt_query_tag ) {
+    //
+    // (2.9.0) On a cookie-split site the default copy is not edge-safe
+    // either: a CDN cannot tell the shopper who has no currency cookie from
+    // the one who chose EUR. It gets no Vary: Cookie (browsers would then
+    // refetch it whenever any analytics cookie changed); the ETag keeps
+    // browser revalidation per variant instead.
+    if ( $easyopt_plain_copy && ! $easyopt_cookie_split ) {
         header( 'CDN-Cache-Control: max-age=' . (int) $easyopt_cfg['cdn_max_age'] );
         header( 'Cache-Tag: ' . $easyopt_host );
     } else {
-        $easyopt_vary[] = 'Cookie';
+        if ( ! $easyopt_plain_copy ) {
+            $easyopt_vary[] = 'Cookie';
+        }
         header( 'CDN-Cache-Control: no-store' );
         header( 'Cache-Control: private, no-cache, must-revalidate' );
     }
 
     header( 'Vary: ' . implode( ', ', $easyopt_vary ) );
     header( 'Last-Modified: ' . $easyopt_last_modified );
+    header( 'ETag: ' . $easyopt_etag );
     if ( $easyopt_gz_on ) {
         header( 'Content-Encoding: gzip' );
     }

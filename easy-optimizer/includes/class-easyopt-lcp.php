@@ -810,6 +810,26 @@ class EasyOpt_LCP {
             $html = self::boost_matching_images( $html, $high_urls, $eager_urls );
         }
 
+        // (2.9.0) A CSS-background hero has no <img> to boost, so nothing took
+        // top priority away from the image WordPress marks
+        // fetchpriority="high" (its guess at the hero: the first large content
+        // image). That image then raced the real hero's preload. Only when the
+        // background is the measured hero of every viewport this file serves.
+        if ( empty( $high_urls ) ) {
+            $bg_views = array();
+            foreach ( $rows as $row ) {
+                if ( isset( $row['element_kind'] ) && 'background' === $row['element_kind'] && '' !== (string) $row['image_url'] ) {
+                    $bg_views[ $row['viewport'] ] = true;
+                }
+            }
+            $bg_hero = ( '' === $device )
+                ? ( isset( $bg_views['mobile'] ) && isset( $bg_views['desktop'] ) )
+                : isset( $bg_views[ $device ] );
+            if ( $bg_hero ) {
+                $html = self::demote_high_images( $html, array() );
+            }
+        }
+
         $preload_html = '';
 
         foreach ( $rows as $row ) {
@@ -846,7 +866,13 @@ class EasyOpt_LCP {
                     }
                 }
             } else {
-                $link .= ' href="' . esc_url( $row['image_url'] ) . '"';
+                // (2.9.0) A background hero's CSS may load it from the image
+                // CDN. Naming the origin file made the browser download the
+                // hero twice, and the copy the page used got no head start.
+                $href = ( 'background' === $kind )
+                    ? self::background_href( $html, (string) $row['image_url'] )
+                    : (string) $row['image_url'];
+                $link .= ' href="' . esc_url( $href ) . '"';
 
                 // Responsive preload — only meaningful for <img>/<picture> sources.
                 if ( 'background' !== $kind && ! empty( $row['srcset'] ) ) {
@@ -1085,10 +1111,23 @@ class EasyOpt_LCP {
             return $html;
         }
 
-        // The hero is known and in this document: nothing else is top priority.
-        // loading="eager" keeps the lazyload pass off the demoted image, as
-        // fetchpriority="high" did.
-        return preg_replace_callback(
+        return self::demote_high_images( $html, $paths );
+    }
+
+    /**
+     * The hero is known: nothing else is top priority.
+     *
+     * Drops fetchpriority="high" from every <img> except the boosted hero.
+     * loading="eager" keeps the lazyload pass off the demoted image, as
+     * fetchpriority="high" did.
+     *
+     * @param string $html
+     * @param array  $paths Normalized path => 'high' | 'eager'; empty when the
+     *                      hero is a CSS background and no <img> keeps it.
+     * @return string
+     */
+    private static function demote_high_images( $html, $paths ) {
+        $out = preg_replace_callback(
             '#<img\b[^>]*\bfetchpriority\s*=\s*["\']high["\'][^>]*>#i',
             function ( $m ) use ( $paths ) {
                 $key = self::img_atts_match_paths( $m[0], $paths );
@@ -1103,6 +1142,58 @@ class EasyOpt_LCP {
             },
             $html
         );
+        return is_string( $out ) ? $out : $html;
+    }
+
+    /**
+     * (2.9.0) The URL a background hero's CSS will load.
+     *
+     * The image CDN rewrite runs before this processor, so a background in an
+     * inline style already names its CDN URL here; when it does, the preload
+     * names it too. Used CSS is injected after this processor and is matched
+     * in align_preload_with_css(). Anything else (a theme stylesheet left as
+     * it is) loads the origin file, so the origin URL stays.
+     *
+     * @param string $html Document as it stands.
+     * @param string $url  Origin URL the visitor's browser reported.
+     * @return string
+     */
+    private static function background_href( $html, $url ) {
+        if ( '' === $url || ! class_exists( 'EasyOpt_CDN' ) ) {
+            return $url;
+        }
+        $cdn = (string) EasyOpt_CDN::any_sign( $url );
+        if ( '' !== $cdn && $cdn !== $url && false !== strpos( (string) $html, $cdn ) ) {
+            return $cdn;
+        }
+        return $url;
+    }
+
+    /**
+     * (2.9.0) Point an LCP preload at the URL the injected Used CSS paints.
+     *
+     * Called by the Used CSS injector as it moves the preload above the CSS.
+     * Used CSS has its background url()s rewritten to the image CDN, so a
+     * preload still naming the origin file was a second download of the hero.
+     * Swapped only when the CDN URL is really in that CSS; a responsive
+     * (imagesrcset) <img> preload is never touched.
+     *
+     * @param string $link One <link rel="preload" … data-easyopt-lcp> tag.
+     * @param string $css  The CSS being injected.
+     * @return string
+     */
+    public static function align_preload_with_css( $link, $css ) {
+        if ( '' === (string) $css || ! class_exists( 'EasyOpt_CDN' )
+            || preg_match( '/\simagesrcset\s*=/i', $link )
+            || ! preg_match( '/\shref="([^"]*)"/i', $link, $m ) ) {
+            return $link;
+        }
+        $origin = html_entity_decode( $m[1], ENT_QUOTES );
+        $cdn    = (string) EasyOpt_CDN::any_sign( $origin );
+        if ( '' === $cdn || $cdn === $origin || false === strpos( (string) $css, $cdn ) ) {
+            return $link;
+        }
+        return str_replace( $m[0], ' href="' . esc_url( $cdn ) . '"', $link );
     }
 
     /**
@@ -1146,6 +1237,11 @@ class EasyOpt_LCP {
         $path = wp_parse_url( $url, PHP_URL_PATH );
         if ( ! is_string( $path ) || '' === $path ) {
             return '';
+        }
+        // (2.9.0) A static CDN URL, /{account}/s/https://site/…, by the path
+        // of the origin file it wraps.
+        if ( preg_match( '#^/fp[a-z0-9]{12}/s/https?(?::|%3A)/+[^/]+(/.*)$#i', $path, $sm ) ) {
+            $path = $sm[1];
         }
         return ltrim( strtolower( $path ), '/' );
     }
@@ -1558,16 +1654,6 @@ class EasyOpt_LCP {
         $cdn_host = EasyOpt_Config::get( 'cdn_host', '' );
         if ( ! empty( $cdn_host ) ) {
             $allowed[] = $cdn_host;
-        }
-        // FluxCDN: the painted LCP element on a CDN-enabled page IS the CDN
-        // URL — without this, store_lcp() rejects every LCP candidate and
-        // the preload feature silently dies the moment FluxCDN connects.
-        $flux = (string) EasyOpt_Config::get( 'fluxcdn_endpoint', '' );
-        if ( '' !== $flux ) {
-            $fh = wp_parse_url( $flux, PHP_URL_HOST );
-            if ( ! empty( $fh ) ) {
-                $allowed[] = $fh;
-            }
         }
         // (2.7.2) Cloud Optimization, same reason. Missing until now, so with
         // the CDN connected every LCP report was rejected and the table
