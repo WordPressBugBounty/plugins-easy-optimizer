@@ -35,6 +35,8 @@ class EasyOpt_LCP {
      *  Guards against unbounded growth on sites with effectively-infinite
      *  URLs (faceted search, tracking params, bot query strings). */
     const MAX_ROWS     = 5000;
+    /** (2.9.2) Seconds between two LCP-driven purges of one URL + viewport. */
+    const PURGE_COOLDOWN = 900;
 
     /** @var string Cached URL type for current request */
     private static $url_type = '';
@@ -331,19 +333,23 @@ class EasyOpt_LCP {
      * ─────────────────────────────────────────────── */
 
     /**
-     * Validate an incoming beacon: a fresh wp_nonce OR a non-expiring,
-     * URL-type-bound HMAC token. See ajax_beacon() for why the token exists.
+     * Validate an incoming beacon: the non-expiring HMAC token bound to the
+     * page and its URL type. See ajax_beacon() for why the token exists.
+     *
+     * (2.9.2) The wp_nonce no longer counts. Every logged-out visitor shares
+     * one 'easyopt_beacon' nonce, bound to neither page nor type, so anyone
+     * could read it off a page and write data for any URL type they made
+     * up: one new sidecar file per made-up type, without limit. The page
+     * token has been printed next to the nonce on every page since 2.6.0.
      *
      * @param string $url_type Sanitized URL type the request claims.
      * @return bool
      */
     private static function beacon_request_is_valid( $url_type, $norm_url = '' ) {
-        if ( isset( $_POST['nonce'] )
-            && wp_verify_nonce( sanitize_key( wp_unslash( $_POST['nonce'] ) ), 'easyopt_beacon' ) ) {
-            return true;
-        }
+        // phpcs:disable WordPress.Security.NonceVerification.Missing -- this token is the check (HMAC, see build_beacon_token()).
         if ( isset( $_POST['token'] ) ) {
             $token = sanitize_text_field( wp_unslash( $_POST['token'] ) );
+            // phpcs:enable WordPress.Security.NonceVerification.Missing
             if ( '' === $token ) {
                 return false;
             }
@@ -405,6 +411,7 @@ class EasyOpt_LCP {
         // bucket. The HMAC token is derived from a server secret and never
         // expires, so it stays valid for the entire cache lifetime while
         // remaining unforgeable off-site. No extra request is added.
+        // (2.9.2) Token only now; see beacon_request_is_valid().
         // Page URL: prefer the explicit field, fall back to Referer. Must be
         // same-origin; used for LCP per-URL keying, targeted purge, and
         // (2.6.0) for validating the page-bound beacon token — so it has to be
@@ -563,6 +570,14 @@ class EasyOpt_LCP {
             if ( self::is_video_url( $image_url ) ) {
                 return;
             }
+            // (2.9.2) The srcset is printed into every visitor's preload too,
+            // so each of its addresses must pass the same test as image_url.
+            // A report naming another host keeps its image but loses the
+            // srcset and sizes (the preload then uses href alone).
+            if ( '' !== $srcset && ! self::srcset_is_same_origin( $srcset ) ) {
+                $srcset = '';
+                $sizes  = '';
+            }
         }
 
         global $wpdb;
@@ -660,6 +675,20 @@ class EasyOpt_LCP {
         }
 
         self::flush_cache_rows( $url_hash );
+
+        // (2.9.2) At most one LCP-driven purge per URL and viewport every
+        // PURGE_COOLDOWN seconds. The beacon is anonymous, so two reports
+        // naming different elements, sent in turn, used to clear the page's
+        // cache on every request. The row itself is still saved; the next
+        // purge after the pause picks it up.
+        if ( $changed ) {
+            $easyopt_cool = 'easyopt_lcp_pg_' . substr( md5( $url_hash . '|' . $viewport ), 0, 20 );
+            if ( false !== get_transient( $easyopt_cool ) ) {
+                $changed = false;
+            } else {
+                set_transient( $easyopt_cool, 1, self::PURGE_COOLDOWN );
+            }
+        }
 
         if ( $changed ) {
             /**
@@ -1683,6 +1712,54 @@ class EasyOpt_LCP {
         }
 
         return in_array( strtolower( $host ), array_map( 'strtolower', array_filter( $allowed ) ), true );
+    }
+
+    /**
+     * (2.9.2) True when every address in a srcset is on this site (or the
+     * image CDN): a relative or root-relative address, or an http(s) /
+     * protocol-relative one that passes is_same_origin(). Any other scheme
+     * (data:, javascript:, …) fails.
+     *
+     * @param string $srcset Already sanitized (sanitize_srcset()).
+     * @return bool
+     */
+    private static function srcset_is_same_origin( $srcset ) {
+        $s = (string) $srcset;
+        $n = strlen( $s );
+        $i = 0;
+        while ( $i < $n ) {
+            // Candidates: "url [descriptor]", separated by commas.
+            while ( $i < $n && ( ',' === $s[ $i ] || ctype_space( $s[ $i ] ) ) ) {
+                $i++;
+            }
+            if ( $i >= $n ) {
+                break;
+            }
+            $start = $i;
+            while ( $i < $n && ! ctype_space( $s[ $i ] ) ) {
+                $i++;
+            }
+            $url  = substr( $s, $start, $i - $start );
+            $ends = ',' === substr( $url, -1 );
+            $url  = rtrim( $url, ',' );
+            if ( ! $ends ) {
+                while ( $i < $n && ',' !== $s[ $i ] ) {
+                    $i++; // the descriptor (300w, 2x)
+                }
+            }
+            if ( '' === $url ) {
+                continue;
+            }
+            if ( 0 === strpos( $url, '//' ) ) {
+                $url = 'https:' . $url;
+            } elseif ( ! preg_match( '#^[a-z][a-z0-9+.\-]*:#i', $url ) ) {
+                continue; // relative: on this site by definition
+            }
+            if ( ! preg_match( '#^https?://#i', $url ) || ! self::is_same_origin( $url ) ) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static function sanitize_srcset( $srcset ) {

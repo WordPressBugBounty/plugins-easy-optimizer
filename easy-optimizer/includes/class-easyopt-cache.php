@@ -485,6 +485,21 @@ class EasyOpt_Cache {
             }
         }
 
+        // (2.9.2) Same for copies keyed by a cookie value (currency / language
+        // switchers). The value comes from the visitor, so each made-up value
+        // used to add a file. Real values are short codes (EUR, en, pt-br):
+        // a value longer than 16 characters is served uncached, and a page
+        // keeps at most 50 cookie-keyed copies.
+        if ( '' !== self::include_cookie_tag() && ! file_exists( $path ) && ! file_exists( $path . '_gzip' ) ) {
+            $easyopt_why = self::cookie_copy_refusal( $path, (array) wp_unslash( $_COOKIE ), self::include_cookie_list() );
+            if ( '' !== $easyopt_why ) {
+                if ( class_exists( 'EasyOpt_Debug_Log' ) ) {
+                    EasyOpt_Debug_Log::info( 'cache', $easyopt_why );
+                }
+                return $html;
+            }
+        }
+
         // Don't let the live MISS response itself end up in a CDN edge cache —
         // the optimised HTML we're about to write is what should serve to
         // future visitors via the cache HIT path (which sends the long
@@ -2497,6 +2512,32 @@ class EasyOpt_Cache {
 
     public static function has_include_cookies() {
         return array() !== self::include_cookie_list();
+    }
+
+    /**
+     * (2.9.2) Why a new cookie-keyed copy must not be written, or ''.
+     *
+     * @param string   $path    Cache file about to be written (it does not exist yet).
+     * @param array    $cookies $_COOKIE, unslashed.
+     * @param string[] $names   Cookie names the cache is split by.
+     * @return string Debug-log line, or '' when the copy may be written.
+     */
+    private static function cookie_copy_refusal( $path, array $cookies, array $names ) {
+        foreach ( $names as $name ) {
+            if ( isset( $cookies[ $name ] )
+                && strlen( (string) preg_replace( '/[^a-z0-9_\-]/i', '', (string) $cookies[ $name ] ) ) > 16 ) {
+                return 'Skip write: a cookie the cache is split by has a value longer than 16 characters.';
+            }
+        }
+        $max    = (int) apply_filters( 'easyopt_cache_cookie_copies_max', 50 );
+        $copies = glob( dirname( $path ) . '/index-*.html*', GLOB_NOSORT );
+        $copies = is_array( $copies ) ? array_unique( preg_replace( '/_gzip$/', '', $copies ) ) : array();
+        // Query-string copies have their own limit; the mobile copy is not a variant.
+        $copies = preg_grep( '#-q-|[/\\\\]index-mobile\.html$#', $copies, PREG_GREP_INVERT );
+        if ( count( $copies ) >= $max ) {
+            return sprintf( 'Skip write: this page already has %d cookie-keyed copies (limit %d).', count( $copies ), $max );
+        }
+        return '';
     }
 
     private static function include_cookie_tag() {

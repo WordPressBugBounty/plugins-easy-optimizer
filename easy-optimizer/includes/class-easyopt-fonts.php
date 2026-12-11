@@ -638,6 +638,44 @@ class EasyOpt_Fonts {
     }
 
     /** Compare two AF signatures by family|weight|style + sorted code points. */
+    /**
+     * (2.9.2) Union of two above-the-fold signatures: every entry of $old in
+     * its order, then the new (family, weight, style) entries of $new, up to
+     * $cap entries; codepoints of a shared entry are merged (max 300).
+     *
+     * @param array $old
+     * @param array $new
+     * @param int   $cap
+     * @return array
+     */
+    private static function af_merge( $old, $new, $cap ) {
+        $out = array();
+        $pos = array();
+        foreach ( array( (array) $old, (array) $new ) as $list ) {
+            foreach ( $list as $e ) {
+                if ( ! is_array( $e ) || ! isset( $e['f'] ) || '' === (string) $e['f'] ) {
+                    continue;
+                }
+                $w = isset( $e['w'] ) ? (int) $e['w'] : 400;
+                $s = ( isset( $e['s'] ) && 'italic' === $e['s'] ) ? 'italic' : 'normal';
+                $u = ( isset( $e['u'] ) && is_array( $e['u'] ) ) ? array_map( 'intval', $e['u'] ) : array();
+                $k = strtolower( (string) $e['f'] ) . '|' . $w . '|' . $s;
+                if ( isset( $pos[ $k ] ) ) {
+                    $u = array_merge( $out[ $pos[ $k ] ]['u'], $u );
+                } elseif ( count( $out ) >= $cap ) {
+                    continue;
+                } else {
+                    $pos[ $k ] = count( $out );
+                    $out[]     = array( 'f' => (string) $e['f'], 'w' => $w, 's' => $s, 'u' => array() );
+                }
+                $u = array_values( array_unique( $u ) );
+                sort( $u );
+                $out[ $pos[ $k ] ]['u'] = array_slice( $u, 0, 300 );
+            }
+        }
+        return $out;
+    }
+
     private static function af_equal( $a, $b ) {
         if ( ! is_array( $a ) || ! is_array( $b ) || count( $a ) !== count( $b ) ) {
             return false;
@@ -746,6 +784,16 @@ class EasyOpt_Fonts {
 
         if ( empty( $af ) ) {
             return;
+        }
+
+        // (2.9.2) Add to what is already recorded instead of replacing it. The
+        // beacon is anonymous: one report naming other fonts used to wipe the
+        // measured list, and with Lazyload Fonts on, the page's real
+        // @font-face rules were then held back. A report can now only add
+        // (up to the same cap); "Clear fonts data", a theme switch and a
+        // Customizer save still start the list afresh (clear_sidecars()).
+        if ( is_file( $file ) ) {
+            $af = self::af_merge( self::get_af_signature( $type, $viewport ), $af, $cap );
         }
 
         // Write (and trigger a regen) only when the signature actually changed.
@@ -990,8 +1038,9 @@ class EasyOpt_Fonts {
             }
 
             // Path traversal protection — must live inside WP_CONTENT_DIR.
+            // (2.9.2) With a trailing separator: /wp-content2/ is not inside.
             $content_real = realpath( WP_CONTENT_DIR );
-            if ( ! $content_real || 0 !== strpos( $real, $content_real ) ) {
+            if ( ! $content_real || 0 !== strpos( $real, rtrim( $content_real, '/\\' ) . DIRECTORY_SEPARATOR ) ) {
                 continue;
             }
 
@@ -1160,18 +1209,26 @@ class EasyOpt_Fonts {
      *  Helpers
      * ───────────────────────────────────────────── */
 
+    /**
+     * (2.9.2) Only an existing .css file inside the site's own folders is
+     * returned (EasyOpt_Local_File); swap_linked_stylesheets() rewrites it.
+     */
     private static function url_to_path( $url ) {
 
         if ( empty( $url ) ) {
             return false;
         }
+        if ( ! class_exists( 'EasyOpt_Local_File' ) ) {
+            require_once __DIR__ . '/class-easyopt-local-file.php';
+        }
+        $orig = $url;
 
         if ( 0 === strpos( $url, '//' ) ) {
             $url = ( is_ssl() ? 'https:' : 'http:' ) . $url;
         }
 
         if ( 0 === strpos( $url, '/' ) && 0 !== strpos( $url, '//' ) ) {
-            return ABSPATH . ltrim( $url, '/' );
+            return EasyOpt_Local_File::contain( $orig, ABSPATH . ltrim( $url, '/' ), EasyOpt_Local_File::CSS );
         }
 
         $local = array( trailingslashit( home_url() ), trailingslashit( site_url() ) );
@@ -1182,6 +1239,6 @@ class EasyOpt_Fonts {
             return false;
         }
 
-        return ABSPATH . ltrim( $rel, '/' );
+        return EasyOpt_Local_File::contain( $orig, ABSPATH . ltrim( $rel, '/' ), EasyOpt_Local_File::CSS );
     }
 }

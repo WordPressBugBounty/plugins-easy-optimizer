@@ -542,14 +542,24 @@ class EasyOpt_Database {
                         AND TABLE_NAME LIKE %s
                         AND TABLE_TYPE = 'BASE TABLE'",
                     DB_NAME,
-                    $wpdb->prefix . '%'
+                    // (2.9.2) esc_like: "_" in the prefix is a LIKE wildcard,
+                    // so wp_2_% also matched wp_20_… and other look-alikes.
+                    $wpdb->esc_like( $wpdb->prefix ) . '%'
                 ), ARRAY_A );
+                // (2.9.2) On the main site of a network, wp_% also covers every
+                // sub-site's tables. Leave those to a network administrator.
+                $other_sites = is_multisite() && ! current_user_can( 'manage_network_options' );
+                $site_table  = '/^' . preg_quote( (string) $wpdb->base_prefix, '/' ) . '([0-9]+)_/';
                 foreach ( (array) $tables_info as $info ) {
                     if ( $out_of_time() ) {
                         // Pending OPTIMIZE tables resume next call.
                         return self::result( $processed, false, '' );
                     }
                     $table = (string) $info['TABLE_NAME'];
+                    if ( $other_sites && preg_match( $site_table, $table, $m )
+                        && (int) $m[1] !== (int) get_current_blog_id() && get_site( (int) $m[1] ) ) {
+                        continue;
+                    }
                     $size  = (int) $info['size_bytes'];
                     if ( $size_cap_b > 0 && $size > $size_cap_b ) {
                         continue; // user said skip

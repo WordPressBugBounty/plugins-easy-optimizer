@@ -3,7 +3,7 @@
  * Plugin Name: Easy Optimizer – Speed, Cache & Core Web Vitals for PageSpeed
  * Plugin URI:  https://fluxpress.io
  * Description: Page cache, lazy load, used CSS, delay JS, font optimization, image CDN, LCP preload and more — everything you need to ace Core Web Vitals, in one plugin.
- * Version:     2.9.1
+ * Version:     2.9.2
  * Author:      FluxPress
  * Author URI:  https://fluxpress.io
  * Text Domain: easy-optimizer
@@ -24,7 +24,7 @@ if ( ! defined( 'EASYOPT_PLUGIN_FILE' ) ) {
     define( 'EASYOPT_PLUGIN_FILE', __FILE__ );
 }
 if ( ! defined( 'EASYOPT_VERSION' ) ) {
-    define( 'EASYOPT_VERSION', '2.9.1' );
+    define( 'EASYOPT_VERSION', '2.9.2' );
 }
 if ( ! defined( 'EASYOPT_CSS_LOGIC_VERSION' ) ) {
     // (2.5.0 / A2) Last plugin version in which the Used-CSS strip/keep/
@@ -45,7 +45,10 @@ if ( ! defined( 'EASYOPT_CSS_LOGIC_VERSION' ) ) {
     // rules for markup added after a render from the page itself: rebuild
     // every .used.css once on update. Smart CSS answers already
     // received are kept, so this spends no monthly pages.
-    define( 'EASYOPT_CSS_LOGIC_VERSION', '2.9.1' );
+    // (2.9.2) Stylesheet links are only read from inside the site's own
+    // folders now; rebuilding once removes anything an older build copied
+    // from elsewhere.
+    define( 'EASYOPT_CSS_LOGIC_VERSION', '2.9.2' );
 }
 if ( ! defined( 'EASYOPT_DIR' ) ) {
     define( 'EASYOPT_DIR', plugin_dir_path( EASYOPT_PLUGIN_FILE ) );
@@ -1796,6 +1799,11 @@ function easyopt_finalize_install() {
         if ( class_exists( 'EasyOpt_Advanced_Cache' ) ) {
             EasyOpt_Advanced_Cache::install();
         }
+        // (2.9.2) Give older DB snapshots and the 1.7.0 settings backup
+        // unguessable names.
+        if ( class_exists( 'EasyOpt_DB_Snapshot' ) ) {
+            EasyOpt_DB_Snapshot::secure_existing();
+        }
     } catch ( \Throwable $e ) {
         if ( class_exists( 'EasyOpt_Debug_Log' ) ) {
             EasyOpt_Debug_Log::error(
@@ -2095,6 +2103,15 @@ function easyopt_update_cleanup() {
     }
     if ( class_exists( 'EasyOpt_Debug_Log' ) && method_exists( 'EasyOpt_Debug_Log', 'retire_guessable_file' ) ) {
         EasyOpt_Debug_Log::retire_guessable_file();
+    }
+    // (2.9.2) Minified copies that only the old URL-to-file bug could write.
+    if ( class_exists( 'EasyOpt_Minify' ) && method_exists( 'EasyOpt_Minify', 'remove_unsafe_copies' ) ) {
+        EasyOpt_Minify::remove_unsafe_copies();
+    }
+    // (2.9.2) Older DB snapshots: unguessable names (also run by
+    // easyopt_finalize_install(); a second run renames nothing).
+    if ( class_exists( 'EasyOpt_DB_Snapshot' ) && method_exists( 'EasyOpt_DB_Snapshot', 'secure_existing' ) ) {
+        EasyOpt_DB_Snapshot::secure_existing();
     }
 }
 

@@ -516,11 +516,27 @@ class EasyOpt_Rest_Dashboard {
         return rest_ensure_response( array( 'custom' => isset( $all['custom'] ) ? $all['custom'] : null ) );
     }
 
-    /** Same host as the site (www. or not). */
+    /**
+     * Same host as the site (www. or not), on the site's own port.
+     *
+     * (2.9.2) The port counts too: http://site:6379/ was accepted, so the
+     * server could be made to request any port on its own host. A URL may
+     * name no port, its scheme's default port, or the port home_url() uses.
+     */
     private static function is_own_url( $url ) {
         $host = strtolower( (string) wp_parse_url( $url, PHP_URL_HOST ) );
         $home = strtolower( (string) wp_parse_url( home_url(), PHP_URL_HOST ) );
-        return '' !== $host && preg_replace( '/^www\./', '', $host ) === preg_replace( '/^www\./', '', $home );
+        if ( '' === $host || preg_replace( '/^www\./', '', $host ) !== preg_replace( '/^www\./', '', $home ) ) {
+            return false;
+        }
+        $port = wp_parse_url( $url, PHP_URL_PORT );
+        if ( null === $port || false === $port ) {
+            return true;
+        }
+        $scheme = strtolower( (string) wp_parse_url( $url, PHP_URL_SCHEME ) );
+        return ( 'http' === $scheme && 80 === (int) $port )
+            || ( 'https' === $scheme && 443 === (int) $port )
+            || (int) $port === (int) wp_parse_url( home_url(), PHP_URL_PORT );
     }
 
     /**

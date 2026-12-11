@@ -1157,14 +1157,26 @@ class EasyOpt_LazyLoad {
      *  Helpers
      * ───────────────────────────────────────────── */
 
+    /**
+     * (2.9.2) Only an existing image file inside the site's own folders is
+     * returned (EasyOpt_Local_File): `..`, %2e%2e and links that lead
+     * outside the site no longer reach getimagesize().
+     */
     private static function url_to_path( $url ) {
         if ( empty( $url ) ) {
             return false;
+        }
+        if ( ! class_exists( 'EasyOpt_Local_File' ) ) {
+            require_once __DIR__ . '/class-easyopt-local-file.php';
         }
         // (2.8.1) The CDN rewrite runs before this pass, so a Cloud image is
         // already …/plain/https://site/wp-content/…; read the file it wraps.
         if ( false !== stripos( $url, '/plain/' ) && class_exists( 'EasyOpt_Rest_Cloud' ) ) {
             $url = EasyOpt_Rest_Cloud::unwrap_cdn_url( $url );
+        }
+        $seen = (string) $url;
+        if ( EasyOpt_Local_File::is_suspect_url( $seen ) ) {
+            return false;
         }
         // (2.8.2) Three kinds of local address used to map to no file, so
         // the image silently got no dimensions: a root-relative one with a
@@ -1190,9 +1202,9 @@ class EasyOpt_LazyLoad {
         $rel     = ltrim( $url, '/' );
         $decoded = rawurldecode( $rel );
         if ( $decoded !== $rel && file_exists( ABSPATH . $decoded ) ) {
-            return ABSPATH . $decoded;
+            return EasyOpt_Local_File::contain( $seen, ABSPATH . $decoded, EasyOpt_Local_File::IMAGES );
         }
-        return ABSPATH . $rel;
+        return EasyOpt_Local_File::contain( $seen, ABSPATH . $rel, EasyOpt_Local_File::IMAGES );
     }
 
     /**

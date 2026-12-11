@@ -73,10 +73,16 @@ class EasyOpt_DB_Snapshot {
 
     /**
      * Resolve (and create on demand) the snapshots directory.
-     * Writes a deny-all .htaccess and an empty index.html as belt-and-
+     * Writes a deny-all .htaccess and empty index files as belt-and-
      * suspenders against direct enumeration. On Nginx the .htaccess is
      * a no-op; nothing else here exposes the path, so we don't bother
      * generating an nginx.conf fragment.
+     *
+     * (2.9.2) The guard files are written whenever index.php is missing, not
+     * only when the directory is new: the 1.7.0 settings migration creates
+     * the directory first, so the index was never written. On servers that
+     * ignore .htaccess the file names are what keep snapshots private, so
+     * they now end in a keyed hash (secure_name()).
      */
     public static function dir() {
         $uploads = wp_get_upload_dir();
@@ -86,13 +92,76 @@ class EasyOpt_DB_Snapshot {
         $dir = trailingslashit( $uploads['basedir'] ) . self::SUBDIR . '/';
         if ( ! file_exists( $dir ) ) {
             wp_mkdir_p( $dir );
-            // Best-effort hardening. Failures aren't fatal — snapshots
-            // contain old WP rows the visitor can already see via normal
-            // site URLs in most cases, but better-safe-than-sorry.
-            @file_put_contents( $dir . '.htaccess',  "Require all denied\n" );
-            @file_put_contents( $dir . 'index.html', '' );
+        }
+        if ( is_dir( $dir ) && ! file_exists( $dir . 'index.php' ) ) {
+            self::protect_dir( $dir );
         }
         return $dir;
+    }
+
+    /**
+     * (2.9.2) Deny-all .htaccess (Apache 2.2 and 2.4) and empty index files.
+     * Best effort; never overwrites an index that is already there.
+     *
+     * @param string $dir Directory with a trailing slash.
+     */
+    public static function protect_dir( $dir ) {
+        $ht = $dir . '.htaccess';
+        if ( ! file_exists( $ht ) || false === strpos( (string) @file_get_contents( $ht ), 'Deny from all' ) ) {
+            @file_put_contents( $ht, "Require all denied\n<IfModule !mod_authz_core.c>\nDeny from all\n</IfModule>\n", LOCK_EX );
+        }
+        if ( ! file_exists( $dir . 'index.html' ) ) {
+            @file_put_contents( $dir . 'index.html', '' );
+        }
+        if ( ! file_exists( $dir . 'index.php' ) ) {
+            @file_put_contents( $dir . 'index.php', "<?php\n// Silence is golden.\n" );
+        }
+    }
+
+    /**
+     * (2.9.2) A file name that cannot be guessed from the outside: $name plus
+     * a keyed hash of it. The same $name always gives the same result, so a
+     * chunked run keeps writing to one file across requests.
+     *
+     * @param string $name e.g. snap-1721234567-post_revisions
+     * @return string e.g. snap-1721234567-post_revisions-3f9a…(20 hex)
+     */
+    public static function secure_name( $name ) {
+        return $name . '-' . substr( hash_hmac( 'sha256', 'easyopt_snapshot|' . $name, wp_salt( 'auth' ) ), 0, 20 );
+    }
+
+    /**
+     * (2.9.2) One-time rename of files written before 2.9.2 under a name an
+     * outsider can guess: snap-<time>-<task>.* and the 1.7.0 migration's
+     * pre-1.7.0-options-<date>.json. Run from easyopt_finalize_install()
+     * (once per version change), so it costs nothing on other requests.
+     *
+     * @return int Files renamed.
+     */
+    public static function secure_existing() {
+        $uploads = wp_get_upload_dir();
+        if ( ! empty( $uploads['error'] ) ) {
+            return 0;
+        }
+        $dir = trailingslashit( $uploads['basedir'] ) . self::SUBDIR . '/';
+        if ( ! is_dir( $dir ) ) {
+            return 0;
+        }
+        self::protect_dir( $dir );
+        $renamed = 0;
+        // Two plain globs: GLOB_BRACE is not defined on every system (musl).
+        $files   = array_merge( (array) glob( $dir . 'snap-*' ), (array) glob( $dir . 'pre-1.7.0-options-*' ) );
+        foreach ( $files as $path ) {
+            $base = basename( (string) $path );
+            if ( preg_match( '/^(snap-[0-9]+-[A-Za-z0-9_]+)(\.json\.gz|\.meta\.json)$/', $base, $m )
+                || preg_match( '/^(pre-1\.7\.0-options-[0-9-]+)(\.json)$/', $base, $m ) ) {
+                $to = $dir . self::secure_name( $m[1] ) . $m[2];
+                if ( ! file_exists( $to ) && @rename( $path, $to ) ) {
+                    $renamed++;
+                }
+            }
+        }
+        return $renamed;
     }
 
     /**
@@ -267,6 +336,18 @@ class EasyOpt_DB_Snapshot {
             $table = preg_replace( '/[^a-zA-Z0-9_]/', '', (string) $entry['t'] );
             $row   = (array) $entry['r'];
             if ( '' === $table || empty( $row ) ) { continue; }
+            // (2.9.2) Only this site's own tables, and plain column names.
+            // A snapshot is our own file, but the restore must not trust it
+            // to name any table or to carry SQL in a column name.
+            if ( 0 !== strpos( $table, (string) $wpdb->prefix ) ) { continue; }
+            $easyopt_bad_col = false;
+            foreach ( array_keys( $row ) as $easyopt_col ) {
+                if ( ! preg_match( '/^[A-Za-z0-9_]+$/', (string) $easyopt_col ) ) {
+                    $easyopt_bad_col = true;
+                    break;
+                }
+            }
+            if ( $easyopt_bad_col ) { continue; }
 
             // INSERT IGNORE so re-running a restore over partially-present
             // data doesn't error on PK conflicts. We're explicit about
@@ -342,6 +423,7 @@ class EasyOpt_DB_Snapshot {
         if ( '' === $session_id ) {
             $session_id = (string) time();
         }
-        return 'snap-' . $session_id . '-' . $task;
+        // (2.9.2) Keyed suffix: see secure_name().
+        return self::secure_name( 'snap-' . $session_id . '-' . $task );
     }
 }

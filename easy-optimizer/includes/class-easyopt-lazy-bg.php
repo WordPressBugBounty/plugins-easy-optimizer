@@ -314,6 +314,10 @@ class EasyOpt_Lazy_Bg {
         if ( ! is_string( $css ) || '' === $css ) {
             return null;
         }
+        // (2.9.2) Never copy PHP source into the public cache.
+        if ( class_exists( 'EasyOpt_Local_File' ) && ! EasyOpt_Local_File::is_safe_contents( $css ) ) {
+            return null;
+        }
         $found = array();
         if ( false !== stripos( $css, 'url(' ) && false !== stripos( $css, 'background' ) ) {
             $css   = self::absolutize( $css, $abs );

@@ -451,6 +451,7 @@ class EasyOpt_Advanced_Cache {
      * @return bool|string True on success, or a string error code:
      *                     'no_template' | 'no_write' | 'wp_config_failed'
      *                     | 'syntax_check_failed' | 'foreign_dropin'
+     *                     | 'network_admin_required' (2.9.2)
      */
     public static function install() {
 
@@ -468,6 +469,18 @@ class EasyOpt_Advanced_Cache {
             // Caller didn't actually want it installed — make sure it isn't.
             self::uninstall();
             return true;
+        }
+
+        // (2.9.2) On multisite, advanced-cache.php and WP_CACHE serve every
+        // site. A sub-site administrator refreshes only this site's own
+        // config file (which the shared drop-in reads per host); writing the
+        // drop-in or wp-config.php is left to a network administrator.
+        if ( ! EasyOpt_Config::may_change_network_files() ) {
+            if ( self::is_installed() && defined( 'WP_CACHE' ) && WP_CACHE ) {
+                self::write_site_config( self::build_config() );
+                return true;
+            }
+            return 'network_admin_required';
         }
 
         $template_path = self::source_path();
@@ -716,6 +729,12 @@ class EasyOpt_Advanced_Cache {
      * Remove the drop-in if (and only if) it's ours.
      */
     public static function uninstall() {
+
+        // (2.9.2) See install(): the drop-in and WP_CACHE stay for the other
+        // sites. This site stops being cached because its cache is off.
+        if ( ! EasyOpt_Config::may_change_network_files() ) {
+            return true;
+        }
 
         $target = self::target_path();
         if ( file_exists( $target ) && self::is_installed() ) {

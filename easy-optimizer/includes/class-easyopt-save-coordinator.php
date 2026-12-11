@@ -202,11 +202,7 @@ class EasyOpt_Save_Coordinator {
 
         // ── 1b. Object Cache drop-in (SYNC, 2.4.7). ──────────────────────
         if ( class_exists( 'EasyOpt_Object_Cache_Manager' ) ) {
-            $oc_keys = array(
-                'easyopt_object_cache', 'easyopt_oc_client', 'easyopt_oc_host',
-                'easyopt_oc_port', 'easyopt_oc_username', 'easyopt_oc_password',
-                'easyopt_oc_database', 'easyopt_oc_prefix', 'easyopt_oc_tls',
-            );
+            $oc_keys = EasyOpt_Config::network_keys();
             $oc_touched = false;
             foreach ( $oc_keys as $ock ) {
                 if ( isset( $changed_flip[ $ock ] ) ) {

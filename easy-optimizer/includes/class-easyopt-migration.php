@@ -123,7 +123,16 @@ class EasyOpt_Migration {
         if ( ! file_exists( $htaccess ) ) {
             @file_put_contents( $htaccess, "Require all denied\nDeny from all\n", LOCK_EX );
         }
-        $file = $dir . '/pre-1.7.0-options-' . gmdate( 'Y-m-d-His' ) . '.json';
+        // (2.9.2) Unguessable name and index files: on servers that ignore
+        // .htaccess this file was readable by anyone who guessed the date.
+        $name = 'pre-1.7.0-options-' . gmdate( 'Y-m-d-His' );
+        if ( class_exists( 'EasyOpt_DB_Snapshot' ) ) {
+            EasyOpt_DB_Snapshot::protect_dir( trailingslashit( $dir ) );
+            $name = EasyOpt_DB_Snapshot::secure_name( $name );
+        } else {
+            $name .= '-' . substr( hash_hmac( 'sha256', 'easyopt_snapshot|' . $name, wp_salt( 'auth' ) ), 0, 20 );
+        }
+        $file = $dir . '/' . $name . '.json';
         $payload = wp_json_encode( array(
             'created_at' => gmdate( 'c' ),
             'plugin'     => 'easy-optimizer',

@@ -180,7 +180,7 @@ class EasyOpt_Minify {
                     continue;
                 }
 
-                $file = self::local_path( $href );
+                $file = self::local_path( $href, 'css' );
                 if ( false === $file || ! is_file( $file ) ) {
                     continue;
                 }
@@ -224,7 +224,8 @@ class EasyOpt_Minify {
                     }
                 } else {
                     $css = (string) @file_get_contents( $file );
-                    if ( '' === $css ) {
+                    // (2.9.2) Never copy PHP source into the public cache.
+                    if ( '' === $css || ! EasyOpt_Local_File::is_safe_contents( $css ) ) {
                         continue;
                     }
                     $css = self::absolutize_css_urls( $css, $href );
@@ -302,7 +303,7 @@ class EasyOpt_Minify {
                     continue;
                 }
 
-                $file = self::local_path( $src );
+                $file = self::local_path( $src, 'js' );
                 if ( false === $file || ! is_file( $file ) ) {
                     continue;
                 }
@@ -335,7 +336,16 @@ class EasyOpt_Minify {
                         EasyOpt_Cache::touch_if_stale( $min_path );
                     }
                 } else {
-                    $minifier = new \MatthiasMullie\Minify\JS( $file );
+                    // (2.9.2) Read it here so the contents can be checked: never
+                    // copy PHP source into the public cache.
+                    $js = (string) @file_get_contents( $file );
+                    if ( '' === $js || ! EasyOpt_Local_File::is_safe_contents( $js ) ) {
+                        continue;
+                    }
+                    if ( "\xEF\xBB\xBF" === substr( $js, 0, 3 ) ) {
+                        $js = substr( $js, 3 ); // as the minifier does when it reads the file
+                    }
+                    $minifier = new \MatthiasMullie\Minify\JS( $js );
                     $minifier->minify( $min_path );
                     if ( ! is_file( $min_path ) ) {
                         continue;
@@ -468,11 +478,23 @@ class EasyOpt_Minify {
         return (bool) preg_match( '/[a-f0-9]{16,}/i', (string) $name );
     }
 
-    /** Resolve a URL to an absolute local file path, or false if remote. */
-    private static function local_path( $url ) {
+    /**
+     * Resolve a URL to an absolute local file path, or false if remote.
+     *
+     * (2.9.2) Only an existing file with one of $exts inside the site's own
+     * folders is returned (EasyOpt_Local_File); a refused URL keeps its tag.
+     *
+     * @param string $url
+     * @param string $kind 'css' or 'js'.
+     */
+    private static function local_path( $url, $kind ) {
         if ( '' === $url ) {
             return false;
         }
+        if ( ! class_exists( 'EasyOpt_Local_File' ) ) {
+            require_once __DIR__ . '/class-easyopt-local-file.php';
+        }
+        $exts = 'js' === $kind ? EasyOpt_Local_File::JS : EasyOpt_Local_File::CSS;
         $clean = strtok( $url, '?#' );
 
         // (2.8.2) The scheme is ignored: an https:// link on a site whose
@@ -481,19 +503,19 @@ class EasyOpt_Minify {
 
         // Root-relative path.
         if ( 0 === strpos( $clean, '/' ) && 0 !== strpos( $clean, '//' ) ) {
-            return self::root_dir() . ltrim( $clean, '/' );
+            return EasyOpt_Local_File::contain( $url, self::root_dir() . ltrim( $clean, '/' ), $exts );
         }
 
         if ( 0 === strpos( $clean, '//' ) ) {
             foreach ( array( home_url(), site_url() ) as $base ) {
                 $base = preg_replace( '#^https?:#i', '', trailingslashit( $base ) );
                 if ( 0 === stripos( $clean, $base ) ) {
-                    return self::root_dir() . ltrim( substr( $clean, strlen( $base ) ), '/' );
+                    return EasyOpt_Local_File::contain( $url, self::root_dir() . ltrim( substr( $clean, strlen( $base ) ), '/' ), $exts );
                 }
             }
             return false; // genuinely remote
         }
-        return self::root_dir() . ltrim( $clean, '/' );
+        return EasyOpt_Local_File::contain( $url, self::root_dir() . ltrim( $clean, '/' ), $exts );
     }
 
     /** Web root directory (where root-relative URLs resolve from). */
@@ -632,6 +654,37 @@ class EasyOpt_Minify {
             }
         }
         return true;
+    }
+
+    /**
+     * (2.9.2) One-time clean-up on update: delete minified copies that only
+     * the pre-2.9.2 path bug could have written: a name that does not end in
+     * .css, .js or .mjs, or contents with PHP open tags or NUL bytes. Real
+     * copies are left alone, so cached pages keep their files.
+     *
+     * @return int Files deleted.
+     */
+    public static function remove_unsafe_copies() {
+        if ( ! class_exists( 'EasyOpt_Local_File' ) ) {
+            require_once __DIR__ . '/class-easyopt-local-file.php';
+        }
+        $dir     = trailingslashit( WP_CONTENT_DIR ) . 'cache/easyopt/min/';
+        $deleted = 0;
+        foreach ( array( 'css', 'js' ) as $sub ) {
+            $files = glob( $dir . $sub . '/*', GLOB_NOSORT );
+            foreach ( is_array( $files ) ? $files : array() as $f ) {
+                if ( ! is_file( $f ) ) {
+                    continue;
+                }
+                $ext = strtolower( (string) pathinfo( $f, PATHINFO_EXTENSION ) );
+                $bad = ! in_array( $ext, array( 'css', 'js', 'mjs' ), true )
+                    || ! EasyOpt_Local_File::is_safe_contents( (string) @file_get_contents( $f ) );
+                if ( $bad && @unlink( $f ) ) {
+                    $deleted++;
+                }
+            }
+        }
+        return $deleted;
     }
 
     private static function ensure_autoload() {

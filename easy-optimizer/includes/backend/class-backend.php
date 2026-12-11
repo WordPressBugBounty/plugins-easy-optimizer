@@ -282,7 +282,15 @@ final class Backend {
         // Same-host only — never profile (or hammer) someone else's site.
         $req_host  = strtolower( (string) wp_parse_url( $url, PHP_URL_HOST ) );
         $home_host = strtolower( (string) wp_parse_url( home_url(), PHP_URL_HOST ) );
-        if ( '' === $req_host || $req_host !== $home_host ) {
+        // (2.9.2) And the site's own port: no port, the scheme's default, or
+        // the one home_url() uses. Any other port on this host is refused.
+        $req_port  = wp_parse_url( $url, PHP_URL_PORT );
+        $req_sch   = strtolower( (string) wp_parse_url( $url, PHP_URL_SCHEME ) );
+        $port_ok   = null === $req_port || false === $req_port
+            || ( 'http' === $req_sch && 80 === (int) $req_port )
+            || ( 'https' === $req_sch && 443 === (int) $req_port )
+            || (int) $req_port === (int) wp_parse_url( home_url(), PHP_URL_PORT );
+        if ( '' === $req_host || $req_host !== $home_host || ! $port_ok ) {
             return new \WP_Error( 'easyopt_bad_url', __( 'URL must be on this site.', 'easy-optimizer' ), array( 'status' => 400 ) );
         }
 

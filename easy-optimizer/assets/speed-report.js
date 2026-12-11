@@ -121,7 +121,7 @@
 	// 90+: same orange as PageSpeed, a calmer word.
 	const labTag = (s, score) => stTag(s, s === 'needs' && Number(score) >= 90 ? 'Almost good' : '');
 	const stTag = (s, txt) => (s ? `<span class="sr-st sr-st--${s}">${shape(s)}${esc(txt || LABEL[s])}</span>` : '<span class="sr-soft">–</span>');
-	const pill = (v) => (v == null ? '<span class="sr-score sr-score--none">–</span>' : `<span class="sr-score sr-score--${scoreSt(v)}" title="${LABEL[scoreSt(v)]}">${shape(scoreSt(v))}${v}</span>`);
+	const pill = (v) => (v == null ? '<span class="sr-score sr-score--none">–</span>' : `<span class="sr-score sr-score--${scoreSt(v)}" title="${LABEL[scoreSt(v)]}">${shape(scoreSt(v))}${Number(v)}</span>`);
 	const sec = (v) => (v / 1000).toFixed(1) + ' s';
 	const FMT = { lcp: sec, fcp: sec, si: sec, tbt: (v) => Math.round(v) + ' ms', inp: (v) => Math.round(v) + ' ms', cls: (v) => (v / 1000).toFixed(2), ttfb: (v) => (v / 1000).toFixed(2) + ' s' };
 	const fmt = (k, v) => (v == null || isNaN(v) ? '–' : FMT[k](v));
@@ -227,7 +227,7 @@
 		}
 		(c.events || []).forEach((e, i) => {
 			const x = X(Math.max(x0, Math.min(x1, e.x))).toFixed(1);
-			s += `<g class="ev is-${e.kind}"><line x1="${x}" x2="${x}" y1="${P.t - 10}" y2="${H - P.b}"/><circle cx="${x}" cy="${P.t - 19}" r="8.5"/><text x="${x}" y="${P.t - 15.5}" text-anchor="middle">${i + 1}</text></g>`;
+			s += `<g class="ev is-${esc(e.kind)}"><line x1="${x}" x2="${x}" y1="${P.t - 10}" y2="${H - P.b}"/><circle cx="${x}" cy="${P.t - 19}" r="8.5"/><text x="${x}" y="${P.t - 15.5}" text-anchor="middle">${i + 1}</text></g>`;
 		});
 		const pts = c.xs.map((v, i) => [X(v), Y(c.ys[i])]);
 		const d = pts.map((p, i) => (i ? 'L' : 'M') + p[0].toFixed(1) + ' ' + p[1].toFixed(1)).join(' ');
@@ -596,7 +596,7 @@
 			return f.own_key ? '' : `${Number(f.manual_left) || 0} of ${Number(f.manual_limit) || 3} left today`;
 		}
 		const t = d.tests || { used: 0, limit: 10 };
-		return `${Math.max(0, t.limit - t.used)} of ${t.limit} left today`;
+		return `${Math.max(0, Number(t.limit) - Number(t.used)) || 0} of ${Number(t.limit) || 0} left today`;
 	}
 
 	function filters(S) {
@@ -650,7 +650,7 @@
 		const m = x.metric && x.metric.k ? ` Biggest change: ${esc(x.metric.k.toUpperCase())} ${esc(fmt(x.metric.k, x.metric.from))} → ${esc(fmt(x.metric.k, x.metric.to))}.` : '';
 		const ev = (x.events || []).filter((e) => e[1] !== 'cache_cleared').slice(-2).map((e) => `On ${esc(fmtDay(D(e[0])))}, ${esc(midSentence(eventText(e[1], e[2])))}.`).join(' ');
 		const mail = x.mailed ? ` We emailed ${esc(x.mailed)}.` : '';
-		return `<div class="sr-alert" role="alert"><div class="sr-alert__ic">${ic('down')}</div><div class="sr-alert__t"><b>Phone score dropped from ${x.from} to ${x.to}</b><p>${esc(fmtDay(D(x.at)))} · home page · confirmed by a re-test.${m} ${ev}${mail}</p><div class="sr-alert__acts"><button type="button" class="sr-btn sr-btn--solid sr-btn--sm" data-act="scrollfix">See how to fix it</button><button type="button" class="sr-btn sr-btn--ghost sr-btn--sm" data-act="runtest">Test again</button></div></div></div>`;
+		return `<div class="sr-alert" role="alert"><div class="sr-alert__ic">${ic('down')}</div><div class="sr-alert__t"><b>Phone score dropped from ${Number(x.from)} to ${Number(x.to)}</b><p>${esc(fmtDay(D(x.at)))} · home page · confirmed by a re-test.${m} ${ev}${mail}</p><div class="sr-alert__acts"><button type="button" class="sr-btn sr-btn--solid sr-btn--sm" data-act="scrollfix">See how to fix it</button><button type="button" class="sr-btn sr-btn--ghost sr-btn--sm" data-act="runtest">Test again</button></div></div></div>`;
 	}
 
 	function freeResult(S, dev) {
@@ -777,7 +777,7 @@
 				const lo = i ? rows[i - 1][0] : -Infinity;
 				const evs = x.events.filter((e) => e.at > lo && e.at <= r[0]).map((e) => esc(e.text)).join('; ');
 				const tw = x.twin(r[0]);
-				return `<tr><td>${esc(dates[i])} <span class="sr-soft">· ${esc(sourceLabel(S, r[7], x.page.home))}</span></td><td class="num">${pill(r[1])}</td><td class="num">${tw ? tw[1] : '–'}</td><td class="num">${esc(fmt('lcp', r[2]))}</td><td class="num">${esc(fmt('tbt', r[4]))}</td><td class="sr-muted">${evs || '–'}</td></tr>`;
+				return `<tr><td>${esc(dates[i])} <span class="sr-soft">· ${esc(sourceLabel(S, r[7], x.page.home))}</span></td><td class="num">${pill(r[1])}</td><td class="num">${tw ? Number(tw[1]) : '–'}</td><td class="num">${esc(fmt('lcp', r[2]))}</td><td class="num">${esc(fmt('tbt', r[4]))}</td><td class="sr-muted">${evs || '–'}</td></tr>`;
 			}).reverse().join('');
 			body = `<div class="sr-scroll"><table class="sr-table"><thead><tr><th>Date</th><th class="num">${devL}</th><th class="num">${dev === 'mobile' ? 'Desktop' : 'Phone'}</th><th class="num">LCP</th><th class="num">TBT</th><th>What changed before it</th></tr></thead><tbody>${trs}</tbody></table></div>`;
 		} else {
@@ -791,7 +791,7 @@
 				extra: (i) => { const r = rows[i], tw = x.twin(r[0]); return [['LCP', fmt('lcp', r[2])], ['TBT', fmt('tbt', r[4])], [dev === 'mobile' ? 'Desktop' : 'Phone', tw ? String(tw[1]) : '–']]; },
 				aria: `${devL} score from ${dates[0]} to ${dates[dates.length - 1]}: ${ys.join(', ')}`,
 			};
-			const evLegend = x.events.map((e, i) => `<span><i class="dot ${e.kind === 'upd' ? '' : e.kind}"></i><b>${i + 1}</b>&nbsp;${esc(e.date)} · ${esc(e.text)}</span>`).join('');
+			const evLegend = x.events.map((e, i) => `<span><i class="dot ${e.kind === 'upd' ? '' : esc(e.kind)}"></i><b>${i + 1}</b>&nbsp;${esc(e.date)} · ${esc(e.text)}</span>`).join('');
 			body = chartSlot(cfg, S.charts) + `<div class="sr-legend"><span><i></i>${devL} score</span>${ref ? `<span><i class="ref"></i>${esc(ref.label)}</span>` : ''}<span>90+ good · 50–89 needs work · under 50 poor</span></div>${evLegend ? `<div class="sr-legend">${evLegend}</div>` : ''}`;
 		}
 		if (bodyOnly) { return body; }
@@ -856,7 +856,7 @@
 		return `<div class="sr-card sr-optin"><div class="sr-optin__hd"><span class="sr-lock__ic">${ic('users')}</span><div><h3>Measure real visitors</h3><p>A small script (about 4 KB) measures how fast each page loads for 1 in 4 visitors and sends the timings to Easy Optimizer's servers. It loads after the page, so it doesn't slow anything down.</p></div></div><div class="sr-cols2"><div><h4>What's collected</h4><ul class="sr-list">${li('The page address, without anything after the ?')}${li('Loading, responsiveness and stability times')}${li('Phone or desktop, and the country')}</ul></div><div><h4>What isn't</h4><ul class="sr-list sr-list--no">${no('No cookies or local storage')}${no('No IP addresses: used for the country, then dropped')}${no('Nothing from logged-in users')}</ul></div></div><div class="sr-optin__note">${ic('info', 'sr-ico sr-ico--sm')}<span>When you switch it on, we add suggested text for your privacy policy to Settings › Privacy.</span></div><div class="sr-optin__ft"><button type="button" class="sr-btn sr-btn--solid" data-act="rum" data-on="1">Turn on real-visitor tracking</button><span class="sr-soft sr-small">Turn it off any time. Page detail is kept 90 days, site totals 12 months.</span></div></div>`;
 	}
 	function sampleNote(S, x) {
-		const d = S.data, sample = (d.rum && d.rum.sample) || 4;
+		const d = S.data, sample = (d.rum && Number(d.rum.sample)) || 4;
 		const n = x ? x.n : 0;
 		const since = S.rg === '7' ? 'in the last 7 days' : 'in the last ' + S.rg + ' days';
 		return `<p class="sr-note">${ic('shield', 'sr-ico sr-ico--sm')}<span>${n ? `Based on ${fmtN(n)} of about ${fmtN(n * sample)} ${S.dev === 'mobile' ? 'phone' : 'desktop'} visits ${since} (1 in ${sample} is measured). ` : ''}No cookies. IP addresses give the country, then are dropped. Logged-in users aren't measured. <button type="button" class="sr-link" data-act="rum" data-on="0">Turn off</button></span></p>`;
@@ -881,7 +881,7 @@
 		if (!Number(d.rum_on)) { return optIn(); }
 		const dv = S.dev === 'mobile' ? 'm' : 'd', devWord = S.dev === 'mobile' ? 'phone' : 'desktop';
 		const rum = d.rum || {}, x = rum.ranges && rum.ranges[S.rg] && rum.ranges[S.rg][dv];
-		let h = `<div class="sr-filters">${devSeg(S)}${seg(S, 'rg', 'Time range', [['7', '7 days'], ['30', '30 days'], ['90', '90 days']])}<span class="sp"></span><span class="sr-next">${ic('shield', 'sr-ico sr-ico--sm')}Tracking on · 1 in ${rum.sample || 4} visits · no cookies</span></div>`;
+		let h = `<div class="sr-filters">${devSeg(S)}${seg(S, 'rg', 'Time range', [['7', '7 days'], ['30', '30 days'], ['90', '90 days']])}<span class="sp"></span><span class="sr-next">${ic('shield', 'sr-ico sr-ico--sm')}Tracking on · 1 in ${Number(rum.sample) || 4} visits · no cookies</span></div>`;
 		if (!x || !x.n) {
 			return h + `<div class="sr-card sr-empty">${ic('users')}<div><b>Waiting for the first visits</b><p>Numbers appear after the first ${devWord} visits are measured, usually within the hour. Visits by logged-in users, like you, aren't measured.</p></div></div>` + sampleNote(S, null);
 		}
@@ -916,13 +916,13 @@
 		const val = (r) => r[idx];
 		const pages = (x.pages || []).filter((r) => val(r) != null).sort((a, b) => val(b) - val(a)).map((r) => {
 			const name = r[0] === '(other)' ? 'Other pages' : (r[0] === '/' ? 'Home page' : pageName('https://x' + r[0], false));
-			return `<tr><td><div class="sr-pg"><b>${esc(name)}</b><span>${esc(r[0] === '(other)' ? 'pages with few visits' : r[0])}</span></div></td><td class="num sr-hide-sm">${fmtN(r[1] * (rum.sample || 4))}</td><td class="num">${esc(fmt(S.vm, val(r)))}</td><td>${stTag(mSt(thr, val(r)))}</td></tr>`;
+			return `<tr><td><div class="sr-pg"><b>${esc(name)}</b><span>${esc(r[0] === '(other)' ? 'pages with few visits' : r[0])}</span></div></td><td class="num sr-hide-sm">${fmtN(r[1] * (Number(rum.sample) || 4))}</td><td class="num">${esc(fmt(S.vm, val(r)))}</td><td>${stTag(mSt(thr, val(r)))}</td></tr>`;
 		}).join('');
 		// A country needs MIN_COUNTRY measured visits: with 2 or 3 the p75 is
 		// noise, and "Poor" for a whole country would be a false alarm.
-		const ctry = (x.countries || []).filter((r) => val(r) != null && r[1] >= MIN_COUNTRY).map((r) => `<tr><td><span class="sr-cc">${esc(r[0] === '(other)' ? '…' : r[0])}</span>${esc(country(r[0]))}</td><td class="num sr-hide-sm">${fmtN(r[1] * (rum.sample || 4))}</td><td class="num">${esc(fmt(S.vm, val(r)))}</td><td>${stTag(mSt(thr, val(r)))}</td></tr>`).join('');
+		const ctry = (x.countries || []).filter((r) => val(r) != null && r[1] >= MIN_COUNTRY).map((r) => `<tr><td><span class="sr-cc">${esc(r[0] === '(other)' ? '…' : r[0])}</span>${esc(country(r[0]))}</td><td class="num sr-hide-sm">${fmtN(r[1] * (Number(rum.sample) || 4))}</td><td class="num">${esc(fmt(S.vm, val(r)))}</td><td>${stTag(mSt(thr, val(r)))}</td></tr>`).join('');
 		const tbl = (first, body) => (body ? `<div class="sr-scroll"><table class="sr-table"><thead><tr><th>${first}</th><th class="num sr-hide-sm">Visits</th><th class="num">${meta.name}</th><th>Status</th></tr></thead><tbody>${body}</tbody></table></div>` : '<p class="sr-muted sr-small">Not enough visits yet.</p>');
-		h += `<div class="a-two"><div class="sr-card"><div class="sr-card__hd"><h3>Pages</h3><p>Slowest first, by ${meta.name} at p75. Visits are estimated from the 1 in ${rum.sample || 4} measured.</p></div>${tbl('Page', pages)}</div><div class="sr-card"><div class="sr-card__hd"><h3>Countries</h3><p>Where your visitors are, and how fast it is there. Countries with fewer than ${MIN_COUNTRY} measured visits are left out.</p></div>${tbl('Country', ctry)}</div></div>`;
+		h += `<div class="a-two"><div class="sr-card"><div class="sr-card__hd"><h3>Pages</h3><p>Slowest first, by ${meta.name} at p75. Visits are estimated from the 1 in ${Number(rum.sample) || 4} measured.</p></div>${tbl('Page', pages)}</div><div class="sr-card"><div class="sr-card__hd"><h3>Countries</h3><p>Where your visitors are, and how fast it is there. Countries with fewer than ${MIN_COUNTRY} measured visits are left out.</p></div>${tbl('Country', ctry)}</div></div>`;
 		return h + sampleNote(S, x);
 	}
 
@@ -1085,7 +1085,7 @@
 		const x = d.drop;
 		if (x && x.to) {
 			const ev = (x.events || []).filter((e) => e[1] !== 'cache_cleared').slice(-1)[0];
-			return wrap(true, 'down', `<b>Phone score dropped from ${x.from} to ${x.to}</b> on ${esc(fmtDay(D(x.at)))}${ev ? ', after ' + esc(midSentence(eventText(ev[1], ev[2]))) : ''}.`, btn('See what changed', true));
+			return wrap(true, 'down', `<b>Phone score dropped from ${Number(x.from)} to ${Number(x.to)}</b> on ${esc(fmtDay(D(x.at)))}${ev ? ', after ' + esc(midSentence(eventText(ev[1], ev[2]))) : ''}.`, btn('See what changed', true));
 		}
 		const m = d.latest && d.latest.mobile, k = d.latest && d.latest.desktop;
 		if (!m) {
@@ -1161,7 +1161,7 @@
 	}
 	function leftText(m, speed) {
 		if (m.left < 0) { return ''; }
-		return `${m.left} of ${m.limit} ${speed ? 'speed ' : ''}${plural(m.limit, 'test', 'tests')} left today`;
+		return `${Number(m.left)} of ${Number(m.limit)} ${speed ? 'speed ' : ''}${plural(Number(m.limit), 'test', 'tests')} left today`;
 	}
 	/** (2.9.0) A free site with no own Google key that has used today's tests. */
 	function colOut(m) {
@@ -1248,7 +1248,7 @@
 			ids.forEach((id) => { if (C.cells[id]) { C.cells[id].el.classList.remove('is-busy'); } });
 			paintAll(C);
 			let msg = r.message || '';
-			if (bulk && r.skipped && r.started) { msg += ` ${r.skipped} skipped (drafts, already testing or out of tests).`; }
+			if (bulk && r.skipped && r.started) { msg += ` ${Number(r.skipped)} skipped (drafts, already testing or out of tests).`; }
 			if (!msg && !r.started) { msg = 'Nothing to test: drafts and pages already being tested are skipped.'; }
 			if (msg) { ownToast(msg.trim()); }
 			maybePoll(C);

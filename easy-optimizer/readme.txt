@@ -5,7 +5,7 @@ Tags: speed, cache, core web vitals, pagespeed, lazy load
 Requires at least: 6.4
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 2.9.1
+Stable tag: 2.9.2
 License: GNU General Public License v2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -266,6 +266,16 @@ The real-visitor script includes Google's web-vitals library (version 6.2.3, Apa
 14. Lighthouse Fixes — ten accessibility and two SEO toggles, each named after the Lighthouse audit it fixes.
 
 == Changelog ==
+
+= 2.9.2 =
+* Security: Remove Unused CSS, Minify, font loading and lazy load read a stylesheet, script or image named in a page only when it is a file of that type inside the site's own folders. A crafted link in post content could make them copy another file into the cache folder (CVE-2026-149745, reported through Wordfence). Used CSS is rebuilt once on update, and minified copies that only the old behaviour could have written are deleted.
+* Security: the visitor beacon (LCP preload, classes, fonts) now needs the page's own signed token. Images on other hosts are no longer preloaded from a report, a report can't clear a page's cache more than once every 15 minutes, and font and class reports add to what was measured instead of replacing it.
+* Security: database cleanup backups and the 1.7.0 settings backup have unguessable file names on every web server, and older ones are renamed on update. Restore writes only into this site's own tables.
+* Security: on multisite, only a network administrator can change the Redis object cache or install and remove the page cache drop-in, which every site shares. Each site keeps its own page cache settings.
+* Security: Optimize tables no longer touches other sites' tables on a network, or tables whose names only look like this site's.
+* Security: the page test, the URL inspector and the PHP profiler accept only this site's own address and port.
+* Security: where pages are cached per currency or language cookie, an unusually long cookie value is no longer cached, and a page keeps at most 50 such copies.
+* Fixed: Speed Insights always shows the numbers it receives as numbers.
 
 = 2.9.1 =
 * New: Smart CSS Remove renders one page per post type, like Critical CSS, with "One render per post type" on (the default): all posts share one render, all products another, all categories another, plus up to three more per type when a page shows markup the first render didn't. A store with 2,000 products needs a handful of renders a month instead of 2,000. Pages still get one render each. Turn it off to render every post and product on its own.
@@ -542,6 +552,9 @@ The real-visitor script includes Google's web-vitals library (version 6.2.3, Apa
 Full release notes for 2.7.5 and older are in the [2.7.5 readme](https://plugins.svn.wordpress.org/easy-optimizer/tags/2.7.5/readme.txt).
 
 == Upgrade Notice ==
+
+= 2.9.2 =
+Security fix (CVE-2026-149745, stylesheet and script file paths, reported through Wordfence); please update. Also hardens the visitor beacon, database cleanup backups and the multisite drop-ins.
 
 = 2.9.1 =
 Smart CSS Remove now shares one render per post type (far fewer renders), plus fixes for Pro images, Smart CSS and cache clears. A Pro trial that ends now puts back the settings that connecting switched on. Deleting a post no longer empties the whole cache.

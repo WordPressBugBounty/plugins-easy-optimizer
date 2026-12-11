@@ -350,6 +350,41 @@ class EasyOpt_Config {
     }
 
     /**
+     * (2.9.2) Settings that drive files every site of a multisite network
+     * shares: wp-content/object-cache.php and its Redis config file.
+     *
+     * @return string[]
+     */
+    public static function network_keys() {
+        return array(
+            'easyopt_object_cache', 'easyopt_oc_client', 'easyopt_oc_host',
+            'easyopt_oc_port', 'easyopt_oc_username', 'easyopt_oc_password',
+            'easyopt_oc_database', 'easyopt_oc_prefix', 'easyopt_oc_tls',
+        );
+    }
+
+    /**
+     * (2.9.2) May this request change what every site of the network shares
+     * (object-cache.php, its config, advanced-cache.php, WP_CACHE in
+     * wp-config.php)? Always on a single site. On multisite only a user who
+     * can manage the network, or a request with no user at all (cron,
+     * WP-CLI, activation), which no site's admin can steer. A sub-site
+     * administrator used to point every site's object cache at a Redis
+     * server of their choosing.
+     *
+     * @return bool
+     */
+    public static function may_change_network_files() {
+        if ( ! function_exists( 'is_multisite' ) || ! is_multisite() ) {
+            return true;
+        }
+        if ( ! function_exists( 'wp_get_current_user' ) || 0 === (int) get_current_user_id() ) {
+            return true;
+        }
+        return current_user_can( 'manage_network_options' );
+    }
+
+    /**
      * Write a single setting and trigger the saved-action with a
      * single-key diff. Equivalent to update_many([key => value]) but
      * spelt for callers that just want to flip one flag.
@@ -395,12 +430,17 @@ class EasyOpt_Config {
         $changes    = self::translate_legacy_js_method( $changes, $old );
         $sanitised  = array();
 
+        // (2.9.2) See may_change_network_files().
+        $network_locked = ! self::may_change_network_files();
         foreach ( $changes as $key => $raw ) {
             if ( ! is_string( $key ) ) {
                 continue;
             }
             if ( ! self::is_setting_key( $key ) ) {
                 // Unknown key — refuse silently. Settings are an allowlist.
+                continue;
+            }
+            if ( $network_locked && in_array( $key, self::network_keys(), true ) ) {
                 continue;
             }
             $clean = EasyOpt_Settings_Registry::sanitize( $key, $raw );

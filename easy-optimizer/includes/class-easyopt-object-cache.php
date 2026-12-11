@@ -132,6 +132,10 @@ class EasyOpt_Object_Cache_Manager {
         if ( ! self::is_enabled() ) {
             return true;
         }
+        // (2.9.2) One drop-in serves the whole network.
+        if ( ! EasyOpt_Config::may_change_network_files() ) {
+            return new WP_Error( 'easyopt_oc_network_admin', __( 'On a multisite network only a network administrator can change the object cache.', 'easy-optimizer' ) );
+        }
         if ( self::foreign_dropin_present() ) {
             return new WP_Error(
                 'easyopt_oc_foreign',
@@ -190,6 +194,10 @@ class EasyOpt_Object_Cache_Manager {
 
     /** Remove OUR drop-in (marker-guarded). Never touches a foreign one. */
     public static function uninstall() {
+        // (2.9.2) One drop-in serves the whole network.
+        if ( ! EasyOpt_Config::may_change_network_files() ) {
+            return false;
+        }
         if ( self::dropin_is_ours() ) {
             $target = self::target_path();
             @unlink( $target );
@@ -210,6 +218,10 @@ class EasyOpt_Object_Cache_Manager {
      * constants at runtime; UI values are the fallback. Never edits wp-config.
      */
     public static function write_config() {
+        // (2.9.2) One config file serves the whole network.
+        if ( ! EasyOpt_Config::may_change_network_files() ) {
+            return false;
+        }
         $dir = dirname( self::config_path() );
         if ( ! is_dir( $dir ) ) {
             wp_mkdir_p( $dir );

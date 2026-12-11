@@ -1604,7 +1604,14 @@ class EasyOpt_Unused_CSS {
         }
 
         // Union with existing.
-        foreach ( self::get_beacon_classes( $type ) as $existing ) {
+        $easyopt_had = (array) self::get_beacon_classes( $type );
+        // (2.9.2) A report that adds no class changes nothing: no write. The
+        // beacon is anonymous, and every report used to rewrite the file.
+        if ( ! empty( $easyopt_had ) && is_file( $file )
+            && array() === array_diff_key( $clean, array_flip( $easyopt_had ) ) ) {
+            return;
+        }
+        foreach ( $easyopt_had as $existing ) {
             $clean[ $existing ] = 1;
         }
 
@@ -3243,7 +3250,14 @@ class EasyOpt_Unused_CSS {
             return '';
         }
         $contents = @file_get_contents( $path );
-        return ( false === $contents ) ? '' : $contents;
+        if ( false === $contents ) {
+            return '';
+        }
+        // (2.9.2) Defence in depth: never turn PHP source into public CSS.
+        if ( class_exists( 'EasyOpt_Local_File' ) && ! EasyOpt_Local_File::is_safe_contents( $contents ) ) {
+            return '';
+        }
+        return $contents;
     }
 
     /**
@@ -3591,11 +3605,18 @@ class EasyOpt_Unused_CSS {
     /**
      * Resolve a stylesheet URL to an absolute local file path.
      * Returns false for genuinely external URLs (Google Fonts etc.).
+     *
+     * (2.9.2, CVE-2026-149745) Only an existing .css file inside the site's
+     * own folders is returned (EasyOpt_Local_File); anything else is false,
+     * which every caller already treats as "keep the stylesheet as it is".
      */
     public static function get_local_path( $url ) { // (2.9.0) public: Lazy_Bg's CSS copies
 
         if ( empty( $url ) ) {
             return false;
+        }
+        if ( ! class_exists( 'EasyOpt_Local_File' ) ) {
+            require_once __DIR__ . '/class-easyopt-local-file.php';
         }
 
         // Strip query + fragment.
@@ -3606,7 +3627,7 @@ class EasyOpt_Unused_CSS {
         }
 
         if ( 0 === strpos( $clean_url, '/' ) && 0 !== strpos( $clean_url, '//' ) ) {
-            return self::get_root_dir_path() . ltrim( $clean_url, '/' );
+            return EasyOpt_Local_File::contain( $url, self::get_root_dir_path() . ltrim( $clean_url, '/' ), EasyOpt_Local_File::CSS );
         }
 
         $local_urls = array(
@@ -3630,7 +3651,7 @@ class EasyOpt_Unused_CSS {
             return false;
         }
 
-        return self::get_root_dir_path() . ltrim( $relative, '/' );
+        return EasyOpt_Local_File::contain( $url, self::get_root_dir_path() . ltrim( $relative, '/' ), EasyOpt_Local_File::CSS );
     }
 
     private static function is_valid_buffer( $html ) {

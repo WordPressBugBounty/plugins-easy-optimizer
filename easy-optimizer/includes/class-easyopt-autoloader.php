@@ -81,6 +81,7 @@ if ( ! class_exists( 'EasyOpt_Autoloader' ) ) {
             'EasyOpt_LCP'                  => 'includes/class-easyopt-lcp.php',
             'EasyOpt_LazyLoad'             => 'includes/class-easyopt-lazyload.php',
             'EasyOpt_Lazy_Bg'              => 'includes/class-easyopt-lazy-bg.php',
+            'EasyOpt_Local_File'           => 'includes/class-easyopt-local-file.php',
             'EasyOpt_Loopback'             => 'includes/class-easyopt-loopback.php',
             'EasyOpt_Migration'            => 'includes/class-easyopt-migration.php',
             'EasyOpt_Object_Cache_Manager' => 'includes/class-easyopt-object-cache.php',
