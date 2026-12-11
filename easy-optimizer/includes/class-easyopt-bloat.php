@@ -291,6 +291,9 @@ class EasyOpt_Bloat {
             // (2.7.5) Independent Analytics records every page view with a
             // guest POST to iawp/search. Blocked, it counted no visitors at all.
             'iawp/',
+            // (2.9.1) Pro's site check: the FluxPress control plane asks this
+            // once, logged out, to confirm the site that connected runs here.
+            'easyopt/v1/cloud/verify',
         ) );
 
         $route = isset( $GLOBALS['wp']->query_vars['rest_route'] )

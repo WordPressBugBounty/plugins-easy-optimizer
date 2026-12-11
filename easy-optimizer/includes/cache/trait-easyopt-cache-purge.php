@@ -175,9 +175,25 @@ trait EasyOpt_Cache_Purge_Trait {
 
         // Genuine public-content deletion → clear, but DON'T auto-restart the
         // crawl, so a deletion can never trigger a clear→preload→delete loop.
-        if ( (bool) apply_filters( 'easyopt_clear_all_on_post_delete', true, $post_id, $type ) ) {
+        // (2.9.1) Off by default: on_before_delete_post() purges the post's
+        // own URLs and the archives that list it. Deleting one product
+        // emptied a store's whole cache and stopped its preload; a bulk
+        // delete did it once per product. The filter still turns it on.
+        if ( (bool) apply_filters( 'easyopt_clear_all_on_post_delete', false, $post_id, $type ) ) {
             self::clear_all( false );
         }
+    }
+
+    /**
+     * (2.9.1) A post about to be deleted for good: purge its URLs and the
+     * archives that list it, as an edit does, while it can still be looked
+     * up (deleted_post runs after the row is gone). purge_for_post() skips
+     * revisions, non-public types and posts that were never published.
+     *
+     * @param int $post_id Post ID.
+     */
+    public static function on_before_delete_post( $post_id ) {
+        self::purge_for_post( (int) $post_id );
     }
 
     public static function clear_all( $restart_preload = true ) {
@@ -1024,7 +1040,13 @@ trait EasyOpt_Cache_Purge_Trait {
         // to 127.0.0.1:6379 with no password and the easyopt_ prefix after
         // every full clear — "Redis needs a password" a few hours after
         // connecting (wp.org report, xCloud with Redis ACL).
-        $keep = array( 'config', '.htaccess', 'index.html', 'css', 'object-cache-config.php' );
+        //
+        // (2.9.1) `meta/` too: it holds what visitors' browsers reported
+        // (JS-added classes, above-the-fold fonts) that Used CSS builds from.
+        // Wiping it on every clear left menus, sliders and pop-ups unstyled
+        // until the beacons collected it again. Theme and plugin changes still
+        // clear it through their own hooks.
+        $keep = array( 'config', '.htaccess', 'index.html', 'css', 'meta', 'object-cache-config.php' );
 
         if ( ! is_multisite() ) {
             self::rmdir_recursive( self::$root_path, false, $keep );

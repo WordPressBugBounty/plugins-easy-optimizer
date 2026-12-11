@@ -62,6 +62,7 @@ class EasyOpt_REST_Cloud {
 		add_action( 'admin_init', array( __CLASS__, 'arm_maintenance' ), 30 );
 		add_action( 'template_redirect', array( __CLASS__, 'arm_frontend_check' ) );
 		add_action( 'easyopt_cloud_maintain', array( 'EasyOpt_CDN_Cloud', 'maintain' ) );
+		add_action( 'easyopt_cloud_trial_end', array( 'EasyOpt_CDN_Cloud', 'on_trial_end' ) );
 		if ( ! wp_next_scheduled( 'easyopt_cloud_maintain' ) ) {
 			wp_schedule_event( time() + 900, 'hourly', 'easyopt_cloud_maintain' );
 		}
@@ -142,7 +143,11 @@ class EasyOpt_REST_Cloud {
 		// No WP-Cron. Run inline, but only where the user is already looking
 		// at our data and a short pause is explicable.
 		$screen = isset( $_GET['page'] ) ? sanitize_key( wp_unslash( $_GET['page'] ) ) : '';
-		if ( 0 === strpos( $screen, 'easy-optimizer' ) || 0 === strpos( $screen, 'easyopt' ) ) {
+		// (2.9.1) Hosts that set DISABLE_WP_CRON mostly run WP-Cron from a
+		// system cron, which keeps the check fresh: inline only when the last
+		// one is over two hours old, not every ten minutes (up to 10 s each).
+		if ( ( 0 === strpos( $screen, 'easy-optimizer' ) || 0 === strpos( $screen, 'easyopt' ) )
+			&& (int) get_option( EasyOpt_CDN_Cloud::CHECKED_OPTION, 0 ) < time() - 2 * HOUR_IN_SECONDS ) {
 			EasyOpt_CDN_Cloud::maintain();
 		}
 	}
@@ -173,7 +178,34 @@ class EasyOpt_REST_Cloud {
 			'methods'  => 'GET',
 			'callback' => array( __CLASS__, 'usage' ),
 		) + $auth );
+		// (2.9.1) Public on purpose: the control plane asks it, logged out.
+		register_rest_route( self::NS, '/cloud/verify', array(
+			'methods'             => 'GET',
+			'callback'            => array( __CLASS__, 'verify' ),
+			'permission_callback' => '__return_true',
+		) );
 	}
+
+	/**
+	 * (2.9.1) Proof that the site that connected runs here. /connect hands the
+	 * plugin a random value for a trial; the control plane then fetches this
+	 * URL on the site's own address and checks the hash. Until it has, the
+	 * site's free trial is not marked as used, so nobody can use up another
+	 * site's trial by typing its address. Answers only the hash, never the
+	 * value, and nothing when there is nothing to prove.
+	 */
+	public static function verify() {
+		$nonce = (string) get_transient( self::VERIFY_NONCE );
+		if ( '' === $nonce ) {
+			return new WP_REST_Response( array( 'proof' => '' ), 404 );
+		}
+		$resp = new WP_REST_Response( array( 'proof' => hash( 'sha256', 'easyopt-cloud-verify|' . $nonce ) ), 200 );
+		$resp->header( 'Cache-Control', 'no-store' );
+		return $resp;
+	}
+
+	/** (2.9.1) Where the /connect verification value is kept (2 days). */
+	const VERIFY_NONCE = 'easyopt_cloud_verify_nonce';
 
 	/** Fire a funnel event. Silently inert unless the user opted in. */
 	private static function track( $event, $meta = array() ) {
@@ -196,6 +228,15 @@ class EasyOpt_REST_Cloud {
 				break;
 			case 'trial_clicked':
 				self::track( 'trial_clicked' );
+				break;
+			case 'debug_issue_result':
+				// (2.9.1) S3: what the Debug Issues drawer switched off, and
+				// whether that fixed the page. Settings keys only, no URL.
+				$feature = array_slice( array_filter( array_map( 'sanitize_key', explode( ',', (string) $req->get_param( 'feature' ) ) ) ), 0, 6 );
+				self::track( 'debug_issue_result', array(
+					'feature' => substr( implode( ',', $feature ), 0, 120 ),
+					'result'  => 'fixed' === (string) $req->get_param( 'result' ) ? 'fixed' : 'not_fixed',
+				) );
 				break;
 			default:
 				return rest_ensure_response( array( 'success' => false ) );
@@ -846,15 +887,21 @@ class EasyOpt_REST_Cloud {
 		// the site as it is, when there is no recent score: the trial mails
 		// show the customer their own before and after.
 		$got = self::claim_key();
-		if ( '' !== $got['key'] && class_exists( '\\EasyOpt\\Psi\\Client' ) && \EasyOpt\Psi\Client::baseline_needed() ) {
+		if ( '' !== $got['key'] ) {
 			$p        = get_option( self::PENDING_OPTION );
 			$p['key'] = $got['key'];
 			update_option( self::PENDING_OPTION, $p, false );
+			// (2.9.1) Connect in the panel's next request (/cloud/claim), not
+			// in this one: fetching the key and connecting, up to 25 s each,
+			// passed 60 s proxy limits, and the panel showed a failure while
+			// the seat was already in use.
+			$baseline = class_exists( '\\EasyOpt\\Psi\\Client' ) && \EasyOpt\Psi\Client::baseline_needed();
 			return rest_ensure_response( array(
 				'success'       => true,
 				'connected'     => false,
 				'retry'         => false,
-				'baseline'      => true,
+				'baseline'      => $baseline,
+				'claim'         => ! $baseline,
 				'trial_pending' => self::trial_pending(),
 			) );
 		}
@@ -1080,10 +1127,16 @@ class EasyOpt_REST_Cloud {
 		if ( null !== $license_key ) {
 			$save['easyopt_cloud_license_key'] = (string) $license_key;
 		}
+		// (2.9.1) A trial's site check: see verify().
+		$vn = preg_replace( '/[^a-f0-9]/', '', strtolower( (string) ( $body['verify_nonce'] ?? '' ) ) );
+		if ( '' !== $vn ) {
+			set_transient( self::VERIFY_NONCE, substr( $vn, 0, 64 ), 2 * DAY_IN_SECONDS );
+		}
 		// A fresh (re)connect clears any prior revoke, so the reconnect prompt and
 		// its admin notice disappear the moment a valid licence is connected again.
 		delete_option( 'easyopt_cloud_revoked' );
 		delete_option( 'easyopt_cloud_revoked_dismissed' );
+		delete_option( 'easyopt_cloud_unknown' ); // (2.9.1) see EasyOpt_CDN_Cloud::usage()
 		// (2.7.6) The key is in, so stop asking for it.
 		delete_option( self::PENDING_OPTION );
 
@@ -1211,9 +1264,19 @@ class EasyOpt_REST_Cloud {
 		) );
 	}
 
-	public static function disconnect() {
-		self::track( 'disconnected', array( 'plan' => EasyOpt_CDN_Cloud::plan() ) );
-		EasyOpt_CDN_Cloud::disconnect();
+	public static function disconnect( $req = null ) {
+		// (2.9.1) The optional reason from the Disconnect dialog. It goes to
+		// the control plane with the site, so a disconnect is never a mystery;
+		// and on the funnel event, when the owner opted in to usage data.
+		$reason = $req instanceof WP_REST_Request
+			? mb_substr( sanitize_text_field( (string) $req->get_param( 'reason' ) ), 0, 255 )
+			: '';
+		$meta = array( 'plan' => EasyOpt_CDN_Cloud::plan(), 'source' => 'button' );
+		if ( '' !== $reason ) {
+			$meta['reason'] = mb_substr( $reason, 0, 255 );
+		}
+		self::track( 'disconnected', $meta );
+		EasyOpt_CDN_Cloud::disconnect( 'button', $reason );
 		return rest_ensure_response( array(
 			'success' => true,
 			'message' => __( 'Disconnected. Images are served from your own server again.', 'easy-optimizer' ),

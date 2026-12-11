@@ -303,8 +303,9 @@ class EasyOpt_CDN_Assets {
     /**
      * Fetch one small file through each CDN that is set up. Two misses in a
      * row stop a CDN being used — one, for a CDN that has never answered, so
-     * a mistyped address never reaches visitors; one answer brings it back.
-     * Either change empties the page cache, which holds the old URLs.
+     * a mistyped address never reaches visitors; (2.9.1) two answers in a row
+     * bring it back. Either change empties the page cache, which holds the
+     * old URLs, at most once per six hours.
      *
      * @param string $only 'cloud', 'custom' or '' for both.
      * @return array The stored health.
@@ -324,7 +325,11 @@ class EasyOpt_CDN_Assets {
             $was_ok = ! isset( $prev['ok'] ) || $prev['ok'];
             $err    = self::probe( $m );
             if ( '' === $err ) {
-                $all[ $m ] = array( 'ok' => true, 'fails' => 0, 'seen' => true, 'checked' => time(), 'error' => '' );
+                // (2.9.1) Back on only after two clean answers in a row: a
+                // flaky edge flipped off and on every 30-45 minutes, and each
+                // flip emptied the page cache.
+                $wins      = ( isset( $prev['wins'] ) ? (int) $prev['wins'] : 0 ) + 1;
+                $all[ $m ] = array( 'ok' => $was_ok || $wins >= 2, 'fails' => 0, 'wins' => $wins, 'seen' => true, 'checked' => time(), 'error' => '' );
             } else {
                 $fails     = ( isset( $prev['fails'] ) ? (int) $prev['fails'] : 0 ) + 1;
                 $seen      = ! empty( $prev['seen'] );
@@ -348,8 +353,19 @@ class EasyOpt_CDN_Assets {
             }
         }
         update_option( self::HEALTH_OPTION, $all, true );
-        if ( $flipped && class_exists( 'EasyOpt_Cache' ) && method_exists( 'EasyOpt_Cache', 'clear_all' ) ) {
-            EasyOpt_Cache::clear_all();
+        // (2.9.1) At most one cache wipe per six hours for flips: a store's
+        // preload takes hours, and each wipe started it again. A flip inside
+        // the window is applied by the first check after it.
+        $wipe = get_option( 'easyopt_cdn_assets_wipe' );
+        $wipe = is_array( $wipe ) ? $wipe : array( 'at' => 0, 'pending' => false );
+        if ( $flipped || ! empty( $wipe['pending'] ) ) {
+            if ( (int) $wipe['at'] > time() - 6 * HOUR_IN_SECONDS ) {
+                $wipe['pending'] = true;
+            } elseif ( class_exists( 'EasyOpt_Cache' ) && method_exists( 'EasyOpt_Cache', 'clear_all' ) ) {
+                EasyOpt_Cache::clear_all();
+                $wipe = array( 'at' => time(), 'pending' => false );
+            }
+            update_option( 'easyopt_cdn_assets_wipe', $wipe, false );
         }
         return $all;
     }
@@ -553,7 +569,10 @@ class EasyOpt_CDN_Assets {
         if ( 0 === strpos( $url, '//' ) ) {
             $url = ( is_ssl() ? 'https:' : 'http:' ) . $url;
         } elseif ( 0 === strpos( $url, '/' ) ) {
-            $url = home_url( $url );
+            // (2.9.1) A root-relative URL already holds the install's path:
+            // home_url() added it again on sub-directory installs
+            // (/blog/blog/wp-content/…), and those fonts 404'd at the edge.
+            $url = self::site_origin() . $url;
         }
 
         if ( ! preg_match( '#^https?://#i', $url ) ) {

@@ -831,6 +831,11 @@ final class Client {
             self::GOOGLE_API . '?url=' . rawurlencode( 'https://example.invalid/' ) . '&key=' . rawurlencode( $key ),
             array( 'timeout' => 15 )
         );
+        // (2.9.1) No verdict from a request that never got an answer: one
+        // network error marked the key invalid until it was changed.
+        if ( is_wp_error( $resp ) ) {
+            return false;
+        }
         $valid = false;
         if ( ! is_wp_error( $resp ) ) {
             $body = json_decode( (string) wp_remote_retrieve_body( $resp ), true );
@@ -945,6 +950,15 @@ final class Client {
             $multi = 'Requests';
         }
 
+        // (2.9.1) The multiplexer goes around the WordPress HTTP API: it
+        // ignores WP_HTTP_BLOCK_EXTERNAL, the proxy settings and every
+        // pre_http_request filter. Only when none of them is in play.
+        if ( ( defined( 'WP_HTTP_BLOCK_EXTERNAL' ) && WP_HTTP_BLOCK_EXTERNAL )
+            || ( defined( 'WP_PROXY_HOST' ) && WP_PROXY_HOST )
+            || has_filter( 'pre_http_request' ) ) {
+            $multi = null;
+        }
+
         if ( $multi ) {
             $batch = array();
             foreach ( $specs as $key => $s ) {
@@ -1009,6 +1023,9 @@ final class Client {
             delete_option( self::OPT_CREDENTIALS ); // re-register next run
         }
         if ( 200 !== $code || ! is_array( $data ) || ! isset( $data['score'] ) ) {
+            // (2.9.1) S1: which proxy refusals real sites meet (fp_quota,
+            // fp_budget, fp_busy…), by HTTP status and the proxy's code.
+            do_action( 'easyopt_track_error', 'EO_PSI_PROXY', array( (string) $code, is_array( $data ) ? (string) ( $data['code'] ?? '' ) : '' ) );
             $msg = is_array( $data ) && ! empty( $data['message'] ) ? (string) $data['message'] : __( 'The benchmark service returned an unexpected response.', 'easy-optimizer' );
             return new \WP_Error( 'easyopt_psi_failed', $msg );
         }

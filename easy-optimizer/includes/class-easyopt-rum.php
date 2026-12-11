@@ -8,7 +8,8 @@
  * (Google's web-vitals library plus our beacon, about 4 KB gzipped, async),
  * which sends the page's loading, responsiveness and stability times, its
  * path without the query string, and phone or desktop to the collector.
- * No cookies, no storage, no IDs.
+ * No cookies, no storage, no IDs. (2.9.1) With a cookie banner that uses the
+ * WP Consent API, only visitors who allowed statistics are measured.
  *
  * The only cost on a page view while tracking is off is reading one
  * autoloaded option.
@@ -33,8 +34,11 @@ class EasyOpt_RUM {
 	}
 
 	/**
-	 * Called after each sync with what the control plane said. A change
-	 * clears the page cache, so cached pages gain or lose the loader.
+	 * Called after each sync with what the control plane said. Switching on
+	 * clears the page cache, so cached pages gain the loader. (2.9.1) Only
+	 * that: a new collector address or switching off cleared every site's
+	 * cache too. Cached pages keep the old loader until they expire, and the
+	 * collector refuses what it no longer accepts.
 	 */
 	public static function set( $url, $account ) {
 		$want = ( '' !== $url && preg_match( '/^fp[a-z0-9]{12}$/', $account ) )
@@ -47,13 +51,15 @@ class EasyOpt_RUM {
 		// Kept (empty) when off, so the front-end check reads the autoloaded
 		// options instead of asking the database for a missing one.
 		update_option( self::OPT, $want ? $want : '', true );
-		if ( class_exists( 'EasyOpt_Cache' ) && EasyOpt_Cache::is_enabled() ) {
+		if ( $want && ! $have && class_exists( 'EasyOpt_Cache' ) && EasyOpt_Cache::is_enabled() ) {
 			EasyOpt_Cache::clear_all();
 		}
 	}
 
 	public static function print_loader() {
-		if ( is_admin() || is_feed() || is_preview() || is_user_logged_in() || is_customize_preview() || is_404() ) {
+		// (2.9.1) Not on search results either: their paths hold what
+		// visitors typed.
+		if ( is_admin() || is_feed() || is_preview() || is_user_logged_in() || is_customize_preview() || is_404() || is_search() ) {
 			return;
 		}
 		if ( ( function_exists( 'amp_is_request' ) && amp_is_request() ) || ( defined( 'REST_REQUEST' ) && REST_REQUEST ) ) {
@@ -65,6 +71,11 @@ class EasyOpt_RUM {
 		}
 		$src = add_query_arg( 'ver', defined( 'EASYOPT_VERSION' ) ? EASYOPT_VERSION : '1', EASYOPT_URL . 'assets/easyopt-rum.js' );
 		$cfg = wp_json_encode( array( 'u' => (string) $c['url'], 'a' => (string) $c['account'] ) );
+		// (2.9.1) With a cookie banner that uses the WP Consent API, only
+		// visitors who allowed statistics are measured: at once when they
+		// already have, or when they allow it (web-vitals still reads the
+		// page's buffered timings then). Sites without one: as before.
+		$consent = function_exists( 'wp_has_consent' ) ? 1 : 0;
 		// Kept out of Delay JavaScript by its id (see EasyOpt_Delay_JS::get_exclusions()).
 		// Speed tests are not visitors: PageSpeed / Lighthouse, GTmetrix,
 		// WebPageTest (PTST), headless and automated browsers are skipped. They
@@ -72,10 +83,11 @@ class EasyOpt_RUM {
 		// country, look faster than real visitors find it. In the browser,
 		// because cached pages never reach PHP.
 		printf(
-			"<script id=\"easyopt-rum\">(function(w,d,n){if(Math.random()*%d>=1||!('PerformanceObserver' in w)||n.webdriver||/Lighthouse|HeadlessChrome|GTmetrix|PTST/i.test(n.userAgent))return;w.easyoptRum=%s;var s=d.createElement('script');s.src=%s;s.async=true;d.head.appendChild(s);})(window,document,navigator);</script>\n",
+			"<script id=\"easyopt-rum\">(function(w,d,n,c){if(Math.random()*%d>=1||!('PerformanceObserver' in w)||n.webdriver||/Lighthouse|HeadlessChrome|GTmetrix|PTST/i.test(n.userAgent))return;w.easyoptRum=%s;var on=0,go=function(){if(on)return;on=1;var s=d.createElement('script');s.src=%s;s.async=true;d.head.appendChild(s);},ok=function(){return typeof w.wp_has_consent==='function'&&w.wp_has_consent('statistics');};if(!c){go();return;}if(ok()){go();return;}d.addEventListener('wp_listen_for_consent_change',function(e){var x=e&&e.detail||{};if(x.statistics==='allow'||ok())go();});w.addEventListener('load',function(){if(ok())go();});})(window,document,navigator,%d);</script>\n",
 			(int) self::SAMPLE,
 			$cfg, // phpcs:ignore WordPress.Security.EscapeOutput -- JSON from our own option
-			wp_json_encode( esc_url_raw( $src ) ) // phpcs:ignore WordPress.Security.EscapeOutput
+			wp_json_encode( esc_url_raw( $src ) ), // phpcs:ignore WordPress.Security.EscapeOutput
+			(int) $consent
 		);
 	}
 }

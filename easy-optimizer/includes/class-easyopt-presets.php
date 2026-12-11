@@ -185,6 +185,8 @@ class EasyOpt_Presets {
         update_option( 'easyopt_preset_exclusions', $excluded, false );
 
         $changed = EasyOpt_Config::update_many( $map );
+        // (2.9.1) Remembered for the Safe Mode usage event's `from`.
+        update_option( 'easyopt_last_preset', sanitize_key( (string) $name ), false );
 
         if ( class_exists( 'EasyOpt_Save_Coordinator' ) ) {
             EasyOpt_Save_Coordinator::drain_now();
@@ -533,6 +535,7 @@ class EasyOpt_Presets {
         $enable = (bool) $request->get_param( 'enable' );
 
         if ( $enable ) {
+            $from = (string) get_option( 'easyopt_last_preset', '' );
             // Snapshot current settings BEFORE applying Safe (only the first
             // time, so a double-enable doesn't overwrite the real backup).
             if ( ! (int) get_option( 'easyopt_safe_mode_active', 0 ) ) {
@@ -545,7 +548,7 @@ class EasyOpt_Presets {
             update_option( 'easyopt_safe_mode_active', 1, false );
 
             if ( class_exists( 'EasyOpt_Tracker' ) ) {
-                EasyOpt_Tracker::safe_mode_triggered( 'user' );
+                EasyOpt_Tracker::safe_mode_triggered( 'user', 'safe' === $from ? '' : $from );
             }
 
             return rest_ensure_response( array(

@@ -1,5 +1,5 @@
 /*!
- * Easy Optimizer 2.9.0, Speed Report.
+ * Easy Optimizer 2.9.1, Speed Report (readable source; ships as speed-report.min.js, built by tools/min-speed-report.js).
  *
  * Plain JavaScript, no build step. Used in three places:
  *   EasyOptSpeed.mount(el, opts)      the Speed Report page inside the plugin's React app
@@ -1130,6 +1130,15 @@
 			const pages = nav.querySelector('.tablenav-pages');
 			if (pages) { nav.insertBefore(span, pages); } else { nav.appendChild(span); }
 		}
+		// (2.9.1) The note goes with the column: hidden while the column is
+		// (Posts start hidden), and back when it is ticked in Screen Options.
+		const th = document.querySelector('th#easyopt_speed'), hideCb = document.getElementById('easyopt_speed-hide');
+		const syncLeft = () => {
+			const l = document.querySelector('.eosr-left');
+			if (l) { l.hidden = hideCb ? !hideCb.checked : !!(th && th.classList.contains('hidden')); }
+		};
+		syncLeft();
+		if (hideCb) { hideCb.addEventListener('change', syncLeft); }
 		paintAll(C);
 		document.addEventListener('click', (e) => columnClick(C, e));
 		const form = document.getElementById('posts-filter');
@@ -1175,35 +1184,37 @@
 		const x = C.cells[id];
 		if (x) { x.el.innerHTML = cellHtml(x.c, C.meta); }
 	}
+	// (2.9.1) Compact cells, so the column stays narrow (about 10em) and the
+	// Title column keeps its width. Actions are icon buttons: the label is
+	// the tooltip and what a screen reader reads. Tests left today show once,
+	// above the table, not in every row.
 	function cellHtml(c, m) {
 		const tier = m.tier || 'free', paid = tier === 'paid', pro = paid || tier === 'trial';
-		const report = `<a href="${esc(m.report)}">Insights</a>`;
-		const btn = (act, label, cls) => `<button type="button" data-eosr-act="${act}" data-id="${c.id}"${cls ? ` class="${cls}"` : ''}>${label}</button>`;
+		const ib = (act, icon, label, cls) => `<button type="button" class="ca__ib${cls ? ' ' + cls : ''}" data-eosr-act="${act}" data-id="${c.id}" title="${esc(label)}" aria-label="${esc(label)}">${ic(icon, 'sr-ico sr-ico--sm')}</button>`;
+		const report = `<a class="ca__ib" href="${esc(m.report)}" title="Speed Insights" aria-label="Speed Insights">${ic('trend', 'sr-ico sr-ico--sm')}</a>`;
 		switch (c.kind) {
-			case 'never': {
-				const t = leftText(m);
-				return `<div class="ca"><button type="button" class="ca__btn" data-eosr-act="test" data-id="${c.id}">${ic('play', 'sr-ico sr-ico--sm')}Test this page</button>${t && !pro ? `<span class="ca__meta">${esc(t)}</span>` : ''}</div>`;
-			}
-			case 'queued': return '<div class="ca"><span class="ca__spin"><span class="sr-spinner"></span>Waiting its turn</span><span class="ca__meta">One test at a time, about a minute each</span></div>';
-			case 'testing': return '<div class="ca"><span class="ca__spin"><span class="sr-spinner"></span>Testing, about 1 min</span><span class="ca__meta">Phone and desktop</span></div>';
-			case 'draft': return '<div class="ca"><span class="ca__meta">Not public, can\'t be tested</span></div>';
-			case 'failed': return `<div class="ca"><span class="ca__err">${shape('poor')} Couldn't test: ${esc(c.err || 'the test failed')}</span><span class="ca__acts">${btn('test', 'Try again')}</span></div>`;
-			case 'waiting': return `<div class="ca"><span class="ca__meta"><span class="sr-tag sr-tag--brand">Weekly</span> First test within the hour</span><span class="ca__acts">${c.home ? '' : btn('unmon', 'Stop monitoring')}${report}</span></div>`;
+			case 'never':
+				return `<div class="ca"><button type="button" class="ca__btn" data-eosr-act="test" data-id="${c.id}" title="Test this page on phone and desktop">${ic('play', 'sr-ico sr-ico--sm')}Test</button></div>`;
+			case 'queued': return '<div class="ca"><span class="ca__spin" title="One test at a time, about a minute each"><span class="sr-spinner"></span>Waiting</span></div>';
+			case 'testing': return '<div class="ca"><span class="ca__spin" title="Phone and desktop, about a minute"><span class="sr-spinner"></span>Testing</span></div>';
+			case 'draft': return '<div class="ca"><span class="ca__meta" title="Drafts and private pages can\'t be tested">Not public</span></div>';
+			case 'failed': return `<div class="ca"><span class="ca__err">${shape('poor')} Couldn't test</span><span class="ca__meta">${esc(c.err || 'the test failed')}</span><span class="ca__acts">${ib('test', 'refresh', 'Try again')}</span></div>`;
+			case 'waiting': return `<div class="ca"><span class="ca__meta"><span class="sr-tag sr-tag--brand">Weekly</span> First test within the hour</span><span class="ca__acts">${c.home ? '' : ib('unmon', 'x', 'Stop monitoring')}${report}</span></div>`;
 			default: break;
 		}
 		const mon = c.kind === 'monitored';
 		const ph = c.ph || [], dk = c.dk || [];
 		let h = `<div class="ca"><div class="ca__row"><span class="ca__dev" title="Phone">${ic('phone', 'sr-ico sr-ico--sm')}</span>${pill(ph[0] != null ? ph[0] : null)}<span class="ca__dev" title="Desktop">${ic('desktop', 'sr-ico sr-ico--sm')}</span>${pill(dk[0] != null ? dk[0] : null)}</div>`;
-		const lcp = ph[1] != null ? ` · LCP ${esc(fmt('lcp', ph[1]))}` : '';
-		h += `<span class="ca__meta">${mon ? '<span class="sr-tag sr-tag--brand">Weekly</span> ' : ''}${c.at ? 'Tested ' + esc(ago(c.at)) : ''}${lcp}</span>`;
-		if (m.rum && c.rum) { h += `<span class="ca__visit">${ic('users', 'sr-ico sr-ico--sm')}Visitors: ${stTag(mSt(FIELD.lcp, c.rum))}<span>LCP ${esc(fmt('lcp', c.rum))}</span></span>`; }
+		const lcp = ph[1] != null ? `<span class="ca__nb">LCP ${esc(fmt('lcp', ph[1]))}</span>` : '';
+		h += `<span class="ca__meta">${mon ? '<span class="sr-tag sr-tag--brand">Weekly</span> ' : ''}${c.at ? `<span class="ca__nb" title="Tested ${esc(ago(c.at))}">${esc(ago(c.at))}</span> ` : ''}${lcp}</span>`;
+		if (m.rum && c.rum) { h += `<span class="ca__visit" title="Real visitors">${ic('users', 'sr-ico sr-ico--sm')}${stTag(mSt(FIELD.lcp, c.rum))}<span>LCP ${esc(fmt('lcp', c.rum))}</span></span>`; }
 		const acts = [];
 		if (mon) {
-			acts.push(btn('test', 'Test now'));
-			if (!c.home) { acts.push(btn('unmon', 'Stop monitoring')); }
+			acts.push(ib('test', 'refresh', 'Test now'));
+			if (!c.home) { acts.push(ib('unmon', 'x', 'Stop monitoring')); }
 		} else {
-			acts.push(btn('test', 'Re-test'));
-			acts.push(paid ? btn('mon', 'Monitor weekly') : btn(pro ? 'trialmon' : 'promon', `${ic('lock', 'sr-ico sr-ico--sm')}Monitor weekly`, 'lock'));
+			acts.push(ib('test', 'refresh', 'Test again'));
+			acts.push(paid ? ib('mon', 'calendar', 'Test every Monday') : ib(pro ? 'trialmon' : 'promon', 'calendar', 'Test every Monday (Pro)', 'lock'));
 		}
 		acts.push(report);
 		return h + `<span class="ca__acts">${acts.join('')}</span></div>`;

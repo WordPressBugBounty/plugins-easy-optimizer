@@ -185,6 +185,7 @@ class EasyOpt_Cache {
             add_action( 'post_updated',             array( __CLASS__, 'on_post_updated' ), 20, 3 );
             add_action( 'save_post',                array( __CLASS__, 'on_save_post' ), 20, 1 );
             add_action( 'deleted_post',             array( __CLASS__, 'on_deleted_post' ), 10, 2 );
+            add_action( 'before_delete_post',       array( __CLASS__, 'on_before_delete_post' ), 10, 1 );
         }
 
         // (2.5.0 / H2) Daily counter self-heal. The atomic page counter can
@@ -1250,6 +1251,15 @@ class EasyOpt_Cache {
         // Checked at write time only — serving is unaffected.
         if ( function_exists( 'wc_notice_count' ) && wc_notice_count() > 0 ) {
             self::$veto_reason = 'woocommerce notices queued';
+            return false;
+        }
+
+        // (2.9.1) Nor a page rendered for a shopper with items in the cart:
+        // a theme that prints the mini-cart server-side, without fragments,
+        // put that cart in the copy every other visitor got.
+        if ( function_exists( 'WC' ) && is_object( WC() ) && isset( WC()->cart ) && is_object( WC()->cart )
+            && method_exists( WC()->cart, 'is_empty' ) && ! WC()->cart->is_empty() ) {
+            self::$veto_reason = 'woocommerce cart not empty';
             return false;
         }
 
@@ -2983,9 +2993,22 @@ class EasyOpt_Cache {
 
         $page_dirs = array();
 
+        // (2.9.1) A deadline, as in expire_sweep(): a store with 10-20k cache
+        // files was walked whole once a minute while the dashboard was open.
+        // Past it the counts are partial: the page count then comes from the
+        // live counter, the result is kept ten minutes, and the counter is
+        // not "corrected" from it.
+        $stop    = microtime( true ) + (float) apply_filters( 'easyopt_cache_stats_seconds', 2 );
+        $partial = false;
+        $seen    = 0;
+
         try {
             $iterator = new RecursiveIteratorIterator( new RecursiveDirectoryIterator( self::$root_path, FilesystemIterator::SKIP_DOTS ) );
             foreach ( $iterator as $f ) {
+                if ( 0 === ( ++$seen % 200 ) && microtime( true ) > $stop ) {
+                    $partial = true;
+                    break;
+                }
                 if ( ! $f->isFile() ) {
                     continue;
                 }
@@ -3019,6 +3042,15 @@ class EasyOpt_Cache {
         }
 
         $stats['pages'] = count( $page_dirs );
+
+        if ( $partial ) {
+            $stats['partial'] = true;
+            if ( class_exists( 'EasyOpt_Cache_Counter' ) ) {
+                $stats['pages'] = max( $stats['pages'], (int) EasyOpt_Cache_Counter::get() );
+            }
+            set_transient( 'easyopt_cache_stats', $stats, 10 * MINUTE_IN_SECONDS );
+            return $stats;
+        }
 
         // 60-second cache so settings page reloads + AJAX polls don't all
         // re-scan the whole cache tree. Invalidated on clear_all().

@@ -627,15 +627,40 @@ class EasyOpt_CDN_Cloud {
 					$existing = 0;
 				}
 
-				if ( $existing < 2 ) {
+				// (2.9.1) Not for a JS-lazy image (its URL in data-src or
+				// data-srcset): a real srcset of ours made the browser load
+				// it at once, at 100vw, before the lazy loader ran. The
+				// greedy match above can also hold data-src, so the srcset
+				// is built from the tag's real src.
+				$real_src = preg_match( '/\ssrc\s*=\s*([\'"])([^\'"]+)\1/i', $m[0], $rs ) ? $rs[2] : '';
+				$js_lazy  = (bool) preg_match( '/\sdata-(?:lazy-)?src(?:set)?\s*=/i', $m[0] );
+
+				if ( $existing < 2 && '' !== $real_src && ! $js_lazy ) {
 					// The width attribute is the file's intrinsic width, which
 					// is what keeps the descriptors honest. Its absence just
 					// means we cap by the configured max instead.
 					$intrinsic = preg_match( '/\swidth\s*=\s*[\'"]?(\d+)/i', $tag, $wm ) ? (int) $wm[1] : 0;
 
+					// (2.9.1) No width on the tag (a theme printing a bare
+					// <img>, often the logo): read the file's own width.
+					// Width/height are added later in the page, so a 305px
+					// logo was offered at 480 to 2560: five addresses for one
+					// file, each cold at the CDN on its own. Off this server
+					// (offloaded media) nothing is found and the cap stays.
+					if ( 0 === $intrinsic && class_exists( 'EasyOpt_LazyLoad' ) ) {
+						// Looked up by the tag's src as it is now (the CDN
+						// address), the one Add Missing Dimensions reads later:
+						// the file is read and saved once, not under two names.
+						$now_src = preg_match( '/\ssrc\s*=\s*([\'"])([^\'"]+)\1/i', $tag, $ns ) ? $ns[2] : $real_src;
+						$dims    = EasyOpt_LazyLoad::file_dims( $now_src );
+						if ( is_array( $dims ) && (int) $dims[0] > 0 ) {
+							$intrinsic = (int) $dims[0];
+						}
+					}
+
 					// Build from the ORIGINAL url — src may already be a CDN
 					// URL by this point, and signing a signed URL is nonsense.
-					$srcset = self::srcset_for( $m[1], $intrinsic );
+					$srcset = self::srcset_for( $real_src, $intrinsic );
 
 					if ( '' !== $srcset ) {
 						if ( $existing === 1 || 0 !== preg_match( '/\ssrcset\s*=/i', $tag ) ) {
@@ -685,7 +710,11 @@ class EasyOpt_CDN_Cloud {
 					}
 				}
 				$cdn = $to_cdn( $m[2] );
-				return ( $cdn === trim( $m[2] ) ) ? $m[0] : 'background-image: url(' . $cdn . ')';
+				// (2.9.1) Swap only the URL. Rebuilding the whole match as
+				// `background-image: url(…)` broke shorthands
+				// (`background:#000 url(a) center/cover` lost its colour and
+				// became invalid) and dropped a gradient before the url().
+				return ( $cdn === trim( $m[2] ) ) ? $m[0] : str_replace( $m[2], $cdn, $m[0] );
 			},
 			$html
 		);
@@ -795,6 +824,12 @@ class EasyOpt_CDN_Cloud {
 		self::usage( true );
 	}
 
+	/** (2.9.1) Cron, just after the trial's end: check now, not within the hour. */
+	public static function on_trial_end() {
+		delete_transient( 'easyopt_cloud_maint' );
+		self::check_now();
+	}
+
 	/** Cached usage. Returns null when unknown — callers must fail open. */
 	public static function usage( $force = false ) {
 		if ( ! self::is_connected() ) {
@@ -820,8 +855,20 @@ class EasyOpt_CDN_Cloud {
 		}
 		$r = self::post( 'usage', $body, 10 );
 		if ( ! $r || empty( $r['ok'] ) ) {
+			// (2.9.1) The service no longer knows this account (deleted,
+			// or the licence moved elsewhere): the edge refuses its URLs.
+			// Three answers in a row, so a passing glitch changes nothing,
+			// and the site stops emitting them. Reconnecting clears it.
+			if ( is_array( $r ) && 'unknown_account' === (string) ( $r['code'] ?? '' ) ) {
+				$n = (int) get_option( 'easyopt_cloud_unknown', 0 ) + 1;
+				update_option( 'easyopt_cloud_unknown', $n, false );
+				if ( $n >= 3 && (int) EasyOpt_Config::get( 'cloud_active', 0 ) ) {
+					EasyOpt_Config::set( 'easyopt_cloud_active', 0 );
+				}
+			}
 			return is_array( $t ) ? $t : null;
 		}
+		delete_option( 'easyopt_cloud_unknown' );
 		$out = array(
 			'used_bytes'  => (int) ( $r['used_bytes'] ?? 0 ),
 			'quota_bytes' => (int) ( $r['quota_bytes'] ?? 0 ),
@@ -847,6 +894,13 @@ class EasyOpt_CDN_Cloud {
 		);
 		set_transient( 'easyopt_cloud_usage', $out, HOUR_IN_SECONDS );
 
+		// (2.9.1) Look again a minute after the trial ends. Until the next
+		// hourly check the site kept printing edge URLs the edge then only
+		// redirected, and fonts from it failed in the browser.
+		if ( $out['trial_ends_at'] > time() && ! wp_next_scheduled( 'easyopt_cloud_trial_end' ) ) {
+			wp_schedule_single_event( $out['trial_ends_at'] + 60, 'easyopt_cloud_trial_end' );
+		}
+
 		// A paid licence that ENDED (cancelled / expired / refunded / disputed)
 		// fully disconnects the site — there is no free tier to fall back to. The
 		// server signals it with reason 'revoked', distinct from 'quota' and
@@ -861,14 +915,34 @@ class EasyOpt_CDN_Cloud {
 					EasyOpt_Tracker::smartimg_fallback( 'revoked' );
 				}
 			}
-			self::disconnect();
+			self::disconnect( 'revoked' );
 			return $out;
 		}
 
 		// The server is authoritative on entitlement. A quota-exhausted or
 		// moved account stops emitting CDN URLs here immediately rather
 		// than waiting for the edge to redirect every image.
-		EasyOpt_Config::set( 'easyopt_cloud_active', $out['active'] ? 1 : 0 );
+		// (2.9.1) 'moved' (this address is not one of the account's sites)
+		// counts as inactive: the edge refuses this host, whatever 'active'
+		// says about the account.
+		$was_active = (int) EasyOpt_Config::get( 'cloud_active', 0 );
+		$is_active  = $out['active'] && 'moved' !== $out['reason'];
+		EasyOpt_Config::set( 'easyopt_cloud_active', $is_active ? 1 : 0 );
+		// (2.9.1) Why Pro delivery stopped, for usage data (opt-in only).
+		if ( $was_active && ! $is_active && class_exists( 'EasyOpt_Tracker' ) ) {
+			EasyOpt_Tracker::smartimg_fallback( '' !== (string) $out['reason'] ? (string) $out['reason'] : 'inactive' );
+		}
+
+		// (2.9.1) A trial that ended unpaid puts back what connect switched
+		// on and nobody has changed since (Delay JS with jQuery, Remove
+		// Unused CSS…), as Disconnect does. The connection itself is kept.
+		if ( $was_active && ! $is_active && 'trial_expired' === $out['reason'] ) {
+			$restore = self::restored_settings();
+			delete_option( self::FORCED_OPTION );
+			if ( $restore ) {
+				EasyOpt_Config::update_many( $restore );
+			}
+		}
 		if ( '' !== $out['plan'] ) {
 			EasyOpt_Config::set( 'easyopt_cloud_plan', $out['plan'] );
 			self::note_paid( $out['plan'], $out['trial_ends_at'] );
@@ -912,8 +986,27 @@ class EasyOpt_CDN_Cloud {
 		return $out;
 	}
 
-	/** Disconnect: release the site, wipe local state, restore origins. */
-	public static function disconnect() {
+	/**
+	 * (2.9.1) The values connect replaced, for the settings still as connect
+	 * left them: key => value to put back.
+	 */
+	private static function restored_settings() {
+		$snap = get_option( self::FORCED_OPTION );
+		$out  = array();
+		foreach ( self::forced_settings() as $k ) {
+			$out[ $k ] = $snap[ $k ]['was'];
+		}
+		return $out;
+	}
+
+	/**
+	 * Disconnect: release the site, wipe local state, restore origins.
+	 *
+	 * (2.9.1) $source says why, for the control plane's disconnect record:
+	 * 'button' (the owner pressed Disconnect, with $reason if they gave one)
+	 * or 'revoked' (clearing up after the licence ended there).
+	 */
+	public static function disconnect( $source = 'button', $reason = '' ) {
 		if ( self::is_connected() ) {
 			self::post( 'disconnect', array(
 				'site'          => esc_url_raw( get_site_url() ),
@@ -922,8 +1015,11 @@ class EasyOpt_CDN_Cloud {
 				// server refuses to drop a host from a multi-site licence
 				// without it.
 				'activation_id' => (string) EasyOpt_Config::get( 'cloud_activation_id', '' ),
+				'source'        => sanitize_key( (string) $source ),
+				'reason'        => (string) $reason,
 			), 10 );
 		}
+		delete_transient( 'easyopt_cloud_verify_nonce' );
 		// (2.7.4) One save instead of ten, each with its own coordinator pass.
 		$wipe = array( 'easyopt_cloud_active' => 0 );
 		foreach ( array( 'cloud_account', 'cloud_endpoint', 'cloud_plan', 'cloud_key', 'cloud_salt', 'cloud_license_key', 'cloud_fingerprint', 'cloud_activation_id' ) as $k ) {
@@ -933,14 +1029,17 @@ class EasyOpt_CDN_Cloud {
 		// exactly as connect left it: one the owner has changed since is theirs.
 		// Before this, an ex-trial site kept Delay JS (jQuery included) and
 		// Remove Unused CSS switched on although nobody had chosen them.
-		$snap = get_option( self::FORCED_OPTION );
-		foreach ( self::forced_settings() as $k ) {
-			$wipe[ $k ] = $snap[ $k ]['was'];
-		}
+		$wipe = array_merge( $wipe, self::restored_settings() );
 		delete_option( self::FORCED_OPTION );
 		EasyOpt_Config::update_many( $wipe );
 		delete_transient( 'easyopt_cloud_usage' );
 		delete_transient( 'easyopt_cloud_maint' );
+		delete_option( 'easyopt_cloud_unknown' );
+		// (2.9.1) Smart CSS answers and requests go with the account: kept,
+		// a reconnect months later built pages from stale answers.
+		if ( class_exists( 'EasyOpt_Cloud_CSS' ) ) {
+			EasyOpt_Cloud_CSS::forget_all();
+		}
 		// (2.9.0) Real-visitor tracking stops with Pro. Kept empty, not deleted
 		// (see EasyOpt_RUM::set()); flush_generated() clears the page cache, so
 		// cached pages lose the loader too.

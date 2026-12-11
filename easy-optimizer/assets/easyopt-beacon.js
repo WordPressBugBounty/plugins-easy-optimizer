@@ -12,7 +12,7 @@
  * whichever comes first, via navigator.sendBeacon (fetch keepalive fallback).
  *
  * Build: this is the readable source; assets/easyopt-beacon.min.js is the
- * shipped, minified copy.
+ * shipped copy (2.9.1: built with tools/min-beacon.js, terser).
  */
 (function () {
 	if (typeof easyoptBeacon === 'undefined') {
@@ -46,17 +46,82 @@
 	}
 	var lcpApiOk = lcpApiSupported();
 
+	// (2.9.1) A page loaded in a background tab or prerendered has no LCP
+	// worth keeping; Delay JS also releases everything at once there.
+	var lcpOff = document.visibilityState === 'hidden';
+
+	// (2.9.1) Delay JS holds scripts back until the first interaction (and
+	// until window load, for browsers that are not speed-test tools); the
+	// delayed-stylesheet loader holds stylesheets back until the first
+	// interaction. What paints after a release is content the page held back
+	// (a slider that fades in once its script runs), which PageSpeed never
+	// sees. So only LCP entries painted before the release count:
+	//  - Delay JS: the release is the moment its first script has run (the
+	//    loader marks each one with data-eo-status). Nothing that script
+	//    shows can paint earlier, and a logo that finished loading with the
+	//    page, which paints just after window load, still counts.
+	//  - The stylesheet loader: the interaction itself.
+	// A browser without the LCP API scans the page at window load or at the
+	// first interaction, whichever comes first.
+	var RELEASE = ['keydown', 'mousemove', 'mousedown', 'touchstart', 'touchmove', 'touchend', 'wheel', 'scroll'];
+	var lcpCut = 0;
+	var lcpSnap = null;
+	var lcpTaken = false;
+	var lcpWatch = null;
+
+	function takeEntries(entries) {
+		for (var i = 0; i < entries.length; i++) {
+			if (lcpCut && entries[i].startTime >= lcpCut) { continue; }
+			lcpEntry = entries[i];
+			// A paint from before the cut, reported late: read it at send().
+			lcpTaken = false;
+		}
+	}
+
 	/* ── LCP observation ─────────────────────────────────────────────── */
-	if (need.lcp && lcpApiOk) {
+	if (need.lcp && lcpApiOk && !lcpOff) {
 		try {
 			lcpObserver = new PerformanceObserver(function (list) {
-				var entries = list.getEntries();
-				for (var i = 0; i < entries.length; i++) {
-					lcpEntry = entries[i];
-				}
+				takeEntries(list.getEntries());
 			});
 			lcpObserver.observe({ type: 'largest-contentful-paint', buffered: true });
-		} catch (e) { lcpApiOk = false; /* fall back to the rect scan in send() */ }
+		} catch (e) { lcpApiOk = false; /* fall back to the rect scan */ }
+	}
+
+	function has(selector) {
+		try { return !!document.querySelector(selector); } catch (e) { return false; }
+	}
+
+	function cut() {
+		if (lcpCut) { return; }
+		lcpCut = (window.performance && performance.now) ? (performance.now() || 1) : 1;
+		if (lcpObserver) {
+			try { takeEntries(lcpObserver.takeRecords()); } catch (e) {}
+		}
+		if (lcpWatch) {
+			try { lcpWatch.disconnect(); } catch (e) {}
+		}
+		takeLcp();
+	}
+
+	// First interaction. Capture phase on window: runs before the loaders'
+	// own listeners, so the page is still as it was.
+	function onRelease() {
+		RELEASE.forEach(function (ev) { window.removeEventListener(ev, onRelease, true); });
+		if (!lcpApiOk) { takeLcp(); }
+		if (has('script#easyopt-delayed-styles-js:not([type="easyoptscript"])')) { cut(); }
+	}
+	if (need.lcp && !lcpOff) {
+		RELEASE.forEach(function (ev) { window.addEventListener(ev, onRelease, { capture: true, passive: true }); });
+		if (!lcpApiOk) {
+			// Added before the Delay JS loader's own load listener: runs first.
+			window.addEventListener('load', function () { takeLcp(); }, { capture: true, once: true });
+		} else if (window.MutationObserver) {
+			try {
+				lcpWatch = new MutationObserver(cut);
+				lcpWatch.observe(document.documentElement, { attributes: true, attributeFilter: ['data-eo-status'], subtree: true });
+			} catch (e) {}
+		}
 	}
 
 	function isVisible(el) {
@@ -317,13 +382,64 @@
 		} catch (e) {}
 	}
 
+	/* ── LCP record ──────────────────────────────────────────────────── */
+	// Read once: when held-back content is released, or at send() if it
+	// never was. A browser without the LCP API scans at window load or the
+	// first interaction (see RELEASE).
+	function takeLcp() {
+		if (!lcpTaken) {
+			lcpTaken = true;
+			lcpSnap = (need.lcp && !lcpOff) ? lcpRecord() : null;
+		}
+		return lcpSnap;
+	}
+
+	function lcpRecord() {
+		if (!lcpEntry && !lcpApiOk) {
+			lcpEntry = findLcpFallback();
+		}
+		if (!lcpEntry) { return null; }
+		var el = lcpEntry.element;
+		// (2.9.1) No minimum size for the browser's own LCP entry: when the
+		// hero is held back, the logo IS the LCP, and dropping it left the
+		// page unmeasured, so the beacon loaded on every visit. The fallback
+		// scan still applies cfg.minLcpSize itself.
+		if (!el || !isVisible(el)) { return null; }
+		var r = resolveLcp(el);
+		if (!r) { return null; }
+		var url = r.url ? r.url : (lcpEntry.url || '');
+		var kind = r.kind;
+		// (2.7.2) No image to preload — still report it, so the server
+		// records the page as measured and stops asking. A poster-less
+		// <video> sends its source (for matching only, never preloaded);
+		// text and anything else image-less send 'none'.
+		if ('video' === r.kind) {
+			url = el.currentSrc || url;
+		} else if (!url) {
+			kind = 'none';
+		}
+		if (!url && 'none' !== kind) { return null; }
+		return {
+			tag: r.tag,
+			kind: kind,
+			url: url,
+			srcset: r.srcset || '',
+			sizes: r.sizes || '',
+			selector: cssPath(el),
+			size: Math.max(1, Math.round(lcpEntry.size || 0))
+		};
+	}
+
 	/* ── Send (once) ─────────────────────────────────────────────────── */
 	function send() {
 		if (sent) { return; }
 		sent = true;
 		if (alreadyReported()) { return; }
 
-		if (lcpObserver) { try { lcpObserver.disconnect(); } catch (e) {} }
+		if (lcpObserver) {
+			try { takeEntries(lcpObserver.takeRecords()); } catch (e) {}
+			try { lcpObserver.disconnect(); } catch (e) {}
+		}
 		snapshotClasses();
 
 		var data = new FormData();
@@ -337,36 +453,16 @@
 		var anything = false;
 
 		// LCP
-		if (need.lcp && !lcpEntry && !lcpApiOk) {
-			lcpEntry = findLcpFallback();
-		}
-		if (need.lcp && lcpEntry) {
-			var el = lcpEntry.element;
-			var size = lcpEntry.size || 0;
-			if (el && isVisible(el) && size >= (cfg.minLcpSize || 10000)) {
-				var r = resolveLcp(el);
-				var url = r && r.url ? r.url : (lcpEntry.url || '');
-				var kind = r ? r.kind : '';
-				// (2.7.2) No image to preload — still report it, so the server
-				// records the page as measured and stops asking. A poster-less
-				// <video> sends its source (for matching only, never preloaded);
-				// text and anything else image-less send 'none'.
-				if (r && 'video' === r.kind) {
-					url = el.currentSrc || url;
-				} else if (r && !url) {
-					kind = 'none';
-				}
-				if (r && (url || 'none' === kind)) {
-					data.append('element_tag', r.tag);
-					data.append('element_kind', kind);
-					data.append('image_url', url);
-					data.append('srcset', r.srcset || '');
-					data.append('sizes', r.sizes || '');
-					data.append('selector', cssPath(el));
-					data.append('lcp_size', String(Math.round(size)));
-					anything = true;
-				}
-			}
+		var rec = need.lcp ? takeLcp() : null;
+		if (rec) {
+			data.append('element_tag', rec.tag);
+			data.append('element_kind', rec.kind);
+			data.append('image_url', rec.url);
+			data.append('srcset', rec.srcset);
+			data.append('sizes', rec.sizes);
+			data.append('selector', rec.selector);
+			data.append('lcp_size', String(rec.size));
+			anything = true;
 		}
 
 		// Classes

@@ -752,8 +752,11 @@ class EasyOpt_Speed_Report {
 				$dj['message'] = __( 'The speed test took too long. Try again.', 'easy-optimizer' );
 				self::put_state( array( 'dash_job' => $dj ) );
 			} elseif ( false === get_transient( 'easyopt_speed_dash_poll' ) ) {
-				set_transient( 'easyopt_speed_dash_poll', 1, 5 );
-				$r = self::cp( 'speed/job', array( 'jobs' => (string) $dj['id'] ) );
+				// (2.9.1) 20 s between asks and 5 s to answer: with a slow
+				// service each 5 s poll held a PHP worker for up to 15 s,
+				// about three per open dashboard.
+				set_transient( 'easyopt_speed_dash_poll', 1, 20 );
+				$r = self::cp( 'speed/job', array( 'jobs' => (string) $dj['id'] ), 5 );
 				if ( $r['ok'] ) {
 					self::note_tests( $r['tests'] ?? null );
 					$j = $r['jobs'][ $dj['id'] ] ?? null;
@@ -939,6 +942,13 @@ class EasyOpt_Speed_Report {
 			$out['home'] = $url === self::home();
 		}
 		$s = (string) ( $m['s'] ?? '' );
+		// (2.9.1) A free test whose PHP request died mid-test stayed
+		// "testing" for good (Pro tests time out in advance_pro_tests()).
+		if ( 'testing' === $s && 'free' === ( $m['src'] ?? '' ) && time() - (int) ( $m['at'] ?? 0 ) > 10 * MINUTE_IN_SECONDS ) {
+			$m = array( 's' => 'failed', 'err' => 'timeout', 'at' => time() );
+			update_post_meta( $post->ID, self::META, $m );
+			$s = 'failed';
+		}
 		if ( in_array( $s, array( 'queued', 'testing' ), true ) ) {
 			$out['kind'] = $s;
 		} elseif ( 'failed' === $s && ! $monitored ) {
@@ -1020,6 +1030,7 @@ class EasyOpt_Speed_Report {
 		$queue   = is_array( $queue ) ? $queue : array();
 		$started = 0;
 		$skipped = 0;
+		$down    = false; // (2.9.1) the service did not answer: stop asking for the rest
 		$message = '';
 		$cells   = array();
 		$endless = ! $pro && $left < 0; // own Google key
@@ -1032,6 +1043,10 @@ class EasyOpt_Speed_Report {
 			}
 			$c = self::cell( $id );
 			if ( ! $c || in_array( $c['kind'], array( 'draft', 'queued', 'testing' ), true ) ) {
+				$skipped++;
+				continue;
+			}
+			if ( $down ) {
 				$skipped++;
 				continue;
 			}
@@ -1049,6 +1064,10 @@ class EasyOpt_Speed_Report {
 					$message = (string) $r['message'];
 					if ( 'tests_used' === ( $r['code'] ?? '' ) ) {
 						$left = 0;
+					}
+					// (2.9.1) 20 posts with the service down cost 20 × 15 s.
+					if ( in_array( (string) ( $r['code'] ?? '' ), array( 'unreachable', 'bad_response' ), true ) ) {
+						$down = true;
 					}
 					continue;
 				}

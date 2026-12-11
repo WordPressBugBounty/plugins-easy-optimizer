@@ -1390,7 +1390,7 @@ class EasyOpt_Rest_Dashboard {
         return rest_ensure_response( array( 'success' => true ) + EasyOpt_Images::stats() );
     }
 
-    public static function images_optimize() {
+    public static function images_optimize( $req = null ) {
         if ( ! class_exists( 'EasyOpt_Images' ) ) {
             return new WP_Error( 'easyopt_no_images', 'Image module not loaded.', array( 'status' => 500 ) );
         }
@@ -1400,10 +1400,16 @@ class EasyOpt_Rest_Dashboard {
                 'message' => EasyOpt_Images_Capability::summary(),
             ) );
         }
-        $n = (int) EasyOpt_Images::enqueue_library();
+        // (2.9.1) One page per request (EasyOpt_Images::enqueue_library_page());
+        // the panel sends 'page' until 'more' is false.
+        $page = ( $req instanceof WP_REST_Request ) ? max( 1, (int) $req->get_param( 'page' ) ) : 1;
+        $r    = EasyOpt_Images::enqueue_library_page( $page );
+        $n    = (int) $r['queued'];
         return rest_ensure_response( array(
             'success' => true,
             'queued'  => $n,
+            'more'    => $r['next'] > 0,
+            'page'    => (int) $r['next'],
             'message' => $n
                 ? sprintf(
                     /* translators: %d: number of images queued. */

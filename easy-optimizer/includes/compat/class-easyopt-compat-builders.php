@@ -80,7 +80,7 @@ class EasyOpt_Compat_Builders {
         'gp_elements',
     );
 
-    /** Throttle window (seconds) between builder-triggered full purges. */
+    /** (2.9.1) Seconds after the last builder template save that the full purge runs. */
     const PURGE_THROTTLE = 60;
 
     /** Deferred-purge cron hook (fires when saves land inside the window). */
@@ -152,8 +152,10 @@ class EasyOpt_Compat_Builders {
     }
 
     /**
-     * Shutdown handler — run the purge now, or coalesce it into a single
-     * scheduled event when one already ran inside the throttle window.
+     * Shutdown handler — (2.9.1) push the purge to PURGE_THROTTLE seconds
+     * after this save. Every save moves it again, so an hour of template
+     * editing ends in one purge, 60 s after the last save. It ran at once and
+     * then at most once a minute: about 60 full wipes and crawl restarts.
      *
      * @since 2.3.3
      */
@@ -163,17 +165,15 @@ class EasyOpt_Compat_Builders {
         }
         self::$pending = false;
 
-        if ( false !== get_transient( 'easyopt_builder_purged' ) ) {
-            // A builder purge already ran in the last PURGE_THROTTLE seconds.
-            // Coalesce: ensure exactly ONE deferred purge is scheduled for
-            // just after the window closes, so this save is still reflected.
-            if ( ! wp_next_scheduled( self::DEFERRED_HOOK ) ) {
-                wp_schedule_single_event( time() + self::PURGE_THROTTLE + 1, self::DEFERRED_HOOK );
-            }
+        // A purge overdue by minutes means WP-Cron does not run here: do it
+        // now rather than never.
+        $next = wp_next_scheduled( self::DEFERRED_HOOK );
+        wp_clear_scheduled_hook( self::DEFERRED_HOOK );
+        if ( $next && $next < time() - 5 * MINUTE_IN_SECONDS ) {
+            self::run_purge();
             return;
         }
-
-        self::run_purge();
+        wp_schedule_single_event( time() + self::PURGE_THROTTLE, self::DEFERRED_HOOK );
     }
 
     /**
@@ -183,8 +183,6 @@ class EasyOpt_Compat_Builders {
      * @since 2.3.3
      */
     public static function run_purge() {
-        set_transient( 'easyopt_builder_purged', 1, self::PURGE_THROTTLE );
-
         if ( class_exists( 'EasyOpt_Cache' ) && method_exists( 'EasyOpt_Cache', 'clear_all' ) ) {
             EasyOpt_Cache::clear_all();
         }

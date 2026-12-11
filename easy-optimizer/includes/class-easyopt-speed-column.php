@@ -35,6 +35,7 @@ class EasyOpt_Speed_Column {
 			return;
 		}
 		add_filter( "manage_{$type}_posts_columns", array( __CLASS__, 'columns' ) );
+		add_filter( 'default_hidden_columns', array( __CLASS__, 'default_hidden' ), 10, 2 );
 		add_action( "manage_{$type}_posts_custom_column", array( __CLASS__, 'render_cell' ), 10, 2 );
 		add_filter( "bulk_actions-edit-{$type}", array( __CLASS__, 'bulk_actions' ) );
 		add_filter( "handle_bulk_actions-edit-{$type}", array( __CLASS__, 'handle_bulk' ), 10, 3 );
@@ -56,6 +57,23 @@ class EasyOpt_Speed_Column {
 			$out[ self::COL ] = $label;
 		}
 		return $out;
+	}
+
+	/**
+	 * (2.9.1) Hidden on Posts until turned on in Screen Options: a blog lists
+	 * many posts and most rows would show nothing. Pages, Products and other
+	 * types show it. WordPress uses this only for someone who has never saved
+	 * that screen's columns.
+	 *
+	 * @param string[]       $hidden Column ids hidden by default.
+	 * @param WP_Screen|null $screen The list screen.
+	 * @return string[]
+	 */
+	public static function default_hidden( $hidden, $screen ) {
+		if ( $screen && 'edit' === $screen->base && 'post' === (string) $screen->post_type ) {
+			$hidden[] = self::COL;
+		}
+		return $hidden;
 	}
 
 	public static function render_cell( $col, $post_id ) {
@@ -87,8 +105,8 @@ class EasyOpt_Speed_Column {
 		if ( 'edit.php' !== $hook ) {
 			return;
 		}
-		wp_enqueue_style( 'easyopt-speed-report', EASYOPT_URL . 'assets/speed-report.css', array(), EASYOPT_VERSION );
-		wp_enqueue_script( 'easyopt-speed-report', EASYOPT_URL . 'assets/speed-report.js', array(), EASYOPT_VERSION, true );
+		wp_enqueue_style( 'easyopt-speed-report', EASYOPT_URL . 'assets/speed-report.min.css', array(), EASYOPT_VERSION );
+		wp_enqueue_script( 'easyopt-speed-report', EASYOPT_URL . 'assets/speed-report.min.js', array(), EASYOPT_VERSION, true );
 		wp_add_inline_script(
 			'easyopt-speed-report',
 			'window.EasyOptSpeed&&window.EasyOptSpeed.column(' . wp_json_encode( array(

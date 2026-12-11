@@ -38,9 +38,11 @@ class EasyOpt_Cloud_CSS {
 	const OPT_SIG    = 'easyopt_cloud_css_sig';   // what the existing Used CSS files were built for
 	const OPT_REDO   = 'easyopt_cloud_css_redo';  // base context => 1: render afresh (forgotten on purpose)
 	const HOOK       = 'easyopt_cloud_css_tick';
+	const LOCK       = 'easyopt_cloud_css_lock';  // (2.9.1) one tick at a time
 	const MAX_AGE    = 30 * DAY_IN_SECONDS;       // re-render a context monthly
 	const RETRY_FAIL = DAY_IN_SECONDS;            // a failed render is asked for again after a day
 	const MAX_JOBS   = 3000;
+	const MAX_EXTRA  = 3;                         // (2.9.1) extra renders per shared type
 
 	/** Per-request cache of loaded answers. */
 	private static $loaded = array();
@@ -147,16 +149,40 @@ class EasyOpt_Cloud_CSS {
 		return is_file( self::file( self::base( $context ) ) );
 	}
 
+	/**
+	 * (2.9.1) Extra renders of a shared type: '<type>.x<8 hex>', one per page
+	 * that showed markup the type's render did not (want_extra()).
+	 */
+	private static function extra_files( $base ) {
+		$f = glob( self::dir() . sanitize_file_name( (string) $base ) . '.x*.json', GLOB_NOSORT );
+		return is_array( $f ) ? $f : array();
+	}
+
+	/** (2.9.1) The type an extra render belongs to ('product.x1a2b3c4d' → 'product'). */
+	public static function owner( $base ) {
+		return (string) preg_replace( '/\.x[0-9a-f]{8}$/', '', (string) $base );
+	}
+
 	/** (2.9.0) When the stored answer was written (0 = none). */
 	public static function answer_time( $context ) {
 		$t = @filemtime( self::file( self::base( $context ) ) ); // phpcs:ignore
 		return false === $t ? 0 : (int) $t;
 	}
 
-	/** Is the stored answer old enough to ask again (keeping it meanwhile)? */
+	/**
+	 * Is the stored answer old enough to ask again (keeping it meanwhile)?
+	 * (2.9.1) Or its page changed since (refresh()).
+	 */
 	public static function answer_is_old( $context ) {
 		$t = @filemtime( self::file( self::base( $context ) ) );
-		return false !== $t && $t < time() - self::MAX_AGE;
+		if ( false === $t ) {
+			return false;
+		}
+		if ( $t < time() - self::MAX_AGE ) {
+			return true;
+		}
+		$redo = get_option( self::OPT_REDO );
+		return is_array( $redo ) && isset( $redo[ self::base( $context ) ] );
 	}
 
 	/**
@@ -173,17 +199,29 @@ class EasyOpt_Cloud_CSS {
 		if ( array_key_exists( $context, self::$loaded ) ) {
 			return self::$loaded[ $context ];
 		}
-		$out = null;
-		$raw = @file_get_contents( self::file( self::base( $context ) ) ); // phpcs:ignore
-		$doc = is_string( $raw ) ? json_decode( $raw, true ) : null;
+		$out  = null;
+		$base = self::base( $context );
+		$raw  = @file_get_contents( self::file( $base ) ); // phpcs:ignore
+		$doc  = is_string( $raw ) ? json_decode( $raw, true ) : null;
 		if ( is_array( $doc ) && isset( $doc['result'] ) && is_array( $doc['result'] ) ) {
-			$r = $doc['result'];
-			if ( '-mobile' === substr( $context, -7 ) ) {
-				$views = array( $r['mobile'] ?? null );
-			} elseif ( (int) EasyOpt_Config::get( 'cache_separate_mobile', 1 ) ) {
-				$views = array( $r['desktop'] ?? null );
-			} else {
-				$views = array( $r['mobile'] ?? null, $r['desktop'] ?? null );
+			// (2.9.1) A shared type's extra renders (want_extra()) add to its answer.
+			$results = array( $doc['result'] );
+			foreach ( self::extra_files( $base ) as $xf ) {
+				$xd = json_decode( (string) @file_get_contents( $xf ), true ); // phpcs:ignore
+				if ( is_array( $xd ) && isset( $xd['result'] ) && is_array( $xd['result'] ) ) {
+					$results[] = $xd['result'];
+				}
+			}
+			$views = array();
+			foreach ( $results as $r ) {
+				if ( '-mobile' === substr( $context, -7 ) ) {
+					$views[] = $r['mobile'] ?? null;
+				} elseif ( (int) EasyOpt_Config::get( 'cache_separate_mobile', 1 ) ) {
+					$views[] = $r['desktop'] ?? null;
+				} else {
+					$views[] = $r['mobile'] ?? null;
+					$views[] = $r['desktop'] ?? null;
+				}
 			}
 			$v = array();
 			$c = array();
@@ -247,6 +285,58 @@ class EasyOpt_Cloud_CSS {
 	}
 
 	/**
+	 * (2.9.1) A page changed (post saved): render it again, but keep its
+	 * answer until the new one lands, and for good when none comes
+	 * (allowance spent, service off). forget() dropped it, so a bulk edit
+	 * past the month's allowance left those pages without Smart CSS.
+	 */
+	public static function refresh( $context ) {
+		$base = self::base( $context );
+		if ( '' === $base ) {
+			return;
+		}
+		$jobs = get_option( self::OPT );
+		if ( is_array( $jobs ) && 'pending' === ( $jobs[ $base ]['status'] ?? '' ) ) {
+			// May have loaded the page before the change: see forget().
+			$jobs[ $base ]['stale'] = 1;
+			update_option( self::OPT, $jobs, false );
+		}
+		self::redo( array( $base ) );
+	}
+
+	/**
+	 * (2.9.1) An answer that cannot be used (unreadable, or no selectors):
+	 * dropped, and the page uses the local engine for a day like a failed
+	 * render. forget() asked again at once, forced, and charged, and the same
+	 * answer came back on every cache cycle.
+	 */
+	public static function discard( $context ) {
+		$base = self::base( $context );
+		$f    = self::file( $base );
+		if ( is_file( $f ) ) {
+			@unlink( $f ); // phpcs:ignore
+		}
+		unset( self::$loaded[ $base ], self::$loaded[ $base . '-mobile' ] );
+		$jobs = get_option( self::OPT );
+		$jobs = is_array( $jobs ) ? $jobs : array();
+		if ( 'pending' === ( $jobs[ $base ]['status'] ?? '' ) ) {
+			return; // a new render is on its way
+		}
+		$jobs[ $base ] = array(
+			'url'    => (string) ( $jobs[ $base ]['url'] ?? '' ),
+			'force'  => 0,
+			'status' => 'failed',
+			'at'     => time(),
+			'job'    => '',
+			'tries'  => 0,
+			'error'  => 'empty',
+		);
+		update_option( self::OPT, $jobs, false );
+		self::set_state( array( 'last_error' => 'empty' ) );
+		do_action( 'easyopt_track_error', 'EO_SMART_CSS', array( 'empty' ) ); // (2.9.1) S1
+	}
+
+	/**
 	 * (2.9.0) The service keeps each context's last render and hands it back,
 	 * free, to an unforced ask: that recovers answer files a cache wipe lost.
 	 * An answer forgotten on purpose (page saved, Re-render, theme switch)
@@ -257,8 +347,13 @@ class EasyOpt_Cloud_CSS {
 		$r = is_array( $r ) ? $r : array();
 		foreach ( $bases as $b ) {
 			if ( '' !== (string) $b ) {
+				unset( $r[ (string) $b ] );
 				$r[ (string) $b ] = 1;
 			}
+		}
+		// (2.9.1) Bounded: the oldest marks go first.
+		if ( count( $r ) > self::MAX_JOBS ) {
+			$r = array_slice( $r, -self::MAX_JOBS, null, true );
 		}
 		update_option( self::OPT_REDO, $r, false );
 	}
@@ -308,6 +403,7 @@ class EasyOpt_Cloud_CSS {
 		delete_option( self::OPT );
 		delete_option( self::OPT_STATE );
 		delete_option( self::OPT_REDO );
+		delete_option( self::LOCK );
 		wp_clear_scheduled_hook( self::HOOK );
 	}
 
@@ -342,7 +438,8 @@ class EasyOpt_Cloud_CSS {
 				return false;
 			}
 		}
-		if ( ! is_array( $e ) && count( $jobs ) >= self::MAX_JOBS ) {
+		// (2.9.1) Failed entries do not count: they are dropped after a day.
+		if ( ! is_array( $e ) && self::open_count( $jobs ) >= self::MAX_JOBS ) {
 			return false;
 		}
 		if ( ! $force ) {
@@ -362,6 +459,34 @@ class EasyOpt_Cloud_CSS {
 			wp_schedule_single_event( time() + 5, self::HOOK );
 		}
 		return true;
+	}
+
+	/**
+	 * (2.9.1) A page of a shared type shows markup (classes, ids) the type's
+	 * render never saw. Its own markup already keeps those rules; what a
+	 * script adds to that markup on load or on a click does not show in it.
+	 * The page is rendered as well and its answer merged into the type's
+	 * (answer()), at most MAX_EXTRA per type until the type's own render is
+	 * renewed (fetch() then drops them).
+	 *
+	 * @return bool True when a render is on its way.
+	 */
+	public static function want_extra( $context, $url ) {
+		$owner = self::base( $context );
+		if ( '' === $owner || '' === (string) $url || self::owner( $owner ) !== $owner ) {
+			return false;
+		}
+		$n    = count( self::extra_files( $owner ) );
+		$jobs = get_option( self::OPT );
+		foreach ( is_array( $jobs ) ? $jobs : array() as $b => $e ) {
+			if ( 0 === strpos( (string) $b, $owner . '.x' ) && 'failed' !== ( $e['status'] ?? '' ) ) {
+				$n++;
+			}
+		}
+		if ( $n >= self::MAX_EXTRA ) {
+			return false;
+		}
+		return self::want( $owner . '.x' . substr( md5( (string) $url ), 0, 8 ), $url );
 	}
 
 	/* ── The tick: submit, poll, fetch ── */
@@ -400,17 +525,83 @@ class EasyOpt_Cloud_CSS {
 		}
 	}
 
+	/** Requests still open (not failed). */
+	private static function open_count( array $jobs ) {
+		$n = 0;
+		foreach ( $jobs as $e ) {
+			if ( 'failed' !== ( $e['status'] ?? '' ) ) {
+				$n++;
+			}
+		}
+		return $n;
+	}
+
+	/**
+	 * (2.9.1) Write what this tick changed onto the option as it is now.
+	 * want() runs on page renders while a tick waits on the service; the
+	 * tick's one write at the end dropped those asks. An entry another
+	 * request changed meanwhile keeps that request's version.
+	 */
+	private static function save_jobs( array $orig, array $jobs ) {
+		wp_cache_delete( self::OPT, 'options' );
+		$fresh = get_option( self::OPT );
+		$fresh = is_array( $fresh ) ? $fresh : array();
+		foreach ( array_keys( $orig + $jobs ) as $b ) {
+			$was = $orig[ $b ] ?? null;
+			$now = $jobs[ $b ] ?? null;
+			if ( $was === $now || ( $fresh[ $b ] ?? null ) !== $was ) {
+				continue;
+			}
+			if ( null === $now ) {
+				unset( $fresh[ $b ] );
+			} else {
+				$fresh[ $b ] = $now;
+			}
+		}
+		update_option( self::OPT, $fresh, false );
+		return $fresh;
+	}
+
 	public static function tick() {
 		if ( ! self::enabled() ) {
 			return;
 		}
+		// (2.9.1) One tick at a time: two overlapping ticks submitted the
+		// same pages twice. A lock older than five minutes is a dead tick's.
+		if ( ! add_option( self::LOCK, time(), '', false ) ) {
+			if ( (int) get_option( self::LOCK ) > time() - 5 * MINUTE_IN_SECONDS ) {
+				return;
+			}
+			update_option( self::LOCK, time(), false );
+		}
+		try {
+			self::run_tick();
+		} finally {
+			delete_option( self::LOCK );
+		}
+	}
+
+	private static function run_tick() {
 		$jobs = get_option( self::OPT );
 		$jobs = is_array( $jobs ) ? $jobs : array();
+		$orig = $jobs;
+
+		// (2.9.1) A failed request only holds its page back for a day;
+		// after that it is dropped rather than kept in the option forever.
+		foreach ( $jobs as $base => $e ) {
+			if ( 'failed' === ( $e['status'] ?? '' ) && (int) ( $e['at'] ?? 0 ) < time() - self::RETRY_FAIL ) {
+				unset( $jobs[ $base ] );
+			}
+		}
+
+		// (2.9.1) The service asked us to slow down: submit nothing until then.
+		$state  = get_option( self::OPT_STATE );
+		$paused = is_array( $state ) && (int) ( $state['pause_until'] ?? 0 ) > time();
 
 		// 1. Submit what is waiting, a few per tick.
 		$sent = 0;
 		foreach ( $jobs as $base => $e ) {
-			if ( 'wanted' !== ( $e['status'] ?? '' ) || $sent >= 10 ) {
+			if ( $paused || 'wanted' !== ( $e['status'] ?? '' ) || $sent >= 10 ) {
 				continue;
 			}
 			$sent++;
@@ -428,6 +619,13 @@ class EasyOpt_Cloud_CSS {
 				continue;
 			}
 			$code = is_array( $r ) ? (string) ( $r['code'] ?? '' ) : '';
+			if ( 'rate_limited' === $code ) {
+				// (2.9.1) 10 asks every 45 s is above the service's hourly
+				// cap: past it, every ask counted as a failed try and pages
+				// were marked failed for a day. Pause and keep them waiting.
+				self::set_state( array( 'pause_until' => time() + 15 * MINUTE_IN_SECONDS ) );
+				break;
+			}
 			if ( 'allowance' === $code ) {
 				self::stand_down( $jobs, array( 'spent' => gmdate( 'Y-m' ) ) );
 				break;
@@ -439,13 +637,18 @@ class EasyOpt_Cloud_CSS {
 			if ( 'bad_request' === $code ) {
 				$jobs[ $base ]['status'] = 'failed';
 				$jobs[ $base ]['at']     = time();
+				$jobs[ $base ]['error']  = 'bad_request';
+				self::set_state( array( 'last_error' => 'bad_request' ) );
+				do_action( 'easyopt_track_error', 'EO_SMART_CSS', array( 'bad_request' ) ); // (2.9.1) S1
 				continue;
 			}
-			// Network trouble or rate limit: try again next tick, a few times.
+			// Network trouble: try again next tick, a few times.
 			$jobs[ $base ]['tries'] = (int) ( $e['tries'] ?? 0 ) + 1;
 			if ( $jobs[ $base ]['tries'] >= 5 ) {
 				$jobs[ $base ]['status'] = 'failed';
 				$jobs[ $base ]['at']     = time();
+				$jobs[ $base ]['error']  = 'unreachable';
+				self::set_state( array( 'last_error' => 'unreachable' ) );
 			}
 		}
 
@@ -472,13 +675,21 @@ class EasyOpt_Cloud_CSS {
 					// asked again, forced, now that nothing runs for it.
 					$jobs[ $base ] = array( 'url' => $jobs[ $base ]['url'], 'force' => 1, 'status' => 'wanted', 'at' => time(), 'job' => '', 'tries' => 0 );
 				} elseif ( 'done' === $status ) {
-					if ( self::fetch( (string) $id, (string) $base, (string) $jobs[ $base ]['url'] ) ) {
+					$got = self::fetch( (string) $id, (string) $base, (string) $jobs[ $base ]['url'] );
+					if ( true === $got ) {
 						unset( $jobs[ $base ] );
+					} elseif ( 'empty' === $got ) {
+						// (2.9.1) No selectors in it: a failed render, for a day.
+						$jobs[ $base ]['status'] = 'failed';
+						$jobs[ $base ]['at']     = time();
+						$jobs[ $base ]['error']  = 'empty';
+						self::set_state( array( 'last_error' => 'empty' ) );
 					}
 				} elseif ( 'failed' === $status ) {
 					$jobs[ $base ]['status'] = 'failed';
 					$jobs[ $base ]['at']     = time();
 					$jobs[ $base ]['error']  = sanitize_key( (string) ( $st['error'] ?? '' ) );
+					self::set_state( array( 'last_error' => '' !== $jobs[ $base ]['error'] ? $jobs[ $base ]['error'] : 'failed' ) );
 				} elseif ( 'unknown' === $status ) {
 					$jobs[ $base ]['status'] = 'wanted';
 					$jobs[ $base ]['job']    = '';
@@ -493,7 +704,7 @@ class EasyOpt_Cloud_CSS {
 			}
 		}
 
-		update_option( self::OPT, $jobs, false );
+		$jobs = self::save_jobs( $orig, $jobs );
 
 		foreach ( $jobs as $e ) {
 			$s = (string) ( $e['status'] ?? '' );
@@ -506,11 +717,28 @@ class EasyOpt_Cloud_CSS {
 		}
 	}
 
-	/** Download one answer, store it, and make the context rebuild. */
+	/**
+	 * Download one answer, store it, and make the context rebuild.
+	 *
+	 * @return bool|string True when stored, 'empty' for an answer with no
+	 *                     selectors, false to try again next tick.
+	 */
 	private static function fetch( $job, $base, $url ) {
 		$r = self::api( 'css/result', array( 'job' => $job ), 30 );
 		if ( ! is_array( $r ) || empty( $r['ok'] ) || ! isset( $r['result'] ) || ! is_array( $r['result'] ) ) {
 			return false;
+		}
+		// (2.9.1) An answer with no selectors is unusable (answer() reads it
+		// as none): stored, it was dropped on the next build and asked for
+		// again, forced and charged, on every cache cycle.
+		$any = false;
+		foreach ( array( 'mobile', 'desktop' ) as $view ) {
+			if ( ! empty( $r['result'][ $view ]['v'] ) && is_array( $r['result'][ $view ]['v'] ) ) {
+				$any = true;
+			}
+		}
+		if ( ! $any ) {
+			return 'empty';
 		}
 		$dir = self::dir();
 		if ( ! is_dir( $dir ) ) {
@@ -523,7 +751,20 @@ class EasyOpt_Cloud_CSS {
 			@unlink( $tmp ); // phpcs:ignore
 			return false;
 		}
-		unset( self::$loaded[ $base ], self::$loaded[ $base . '-mobile' ] );
+		// (2.9.1) An extra render belongs to its shared type, whose Used CSS
+		// is rebuilt. The type's own render landing again (monthly, or asked
+		// afresh) drops the extras made against the old one; its pages may
+		// ask again.
+		$owner = self::owner( $base );
+		if ( $owner === $base ) {
+			foreach ( self::extra_files( $base ) as $xf ) {
+				@unlink( $xf ); // phpcs:ignore
+			}
+			if ( class_exists( 'EasyOpt_Unused_CSS' ) && method_exists( 'EasyOpt_Unused_CSS', 'forget_cloud_new' ) ) {
+				EasyOpt_Unused_CSS::forget_cloud_new( $base );
+			}
+		}
+		unset( self::$loaded[ $owner ], self::$loaded[ $owner . '-mobile' ] );
 		$redo = get_option( self::OPT_REDO );
 		if ( is_array( $redo ) && isset( $redo[ $base ] ) ) {
 			unset( $redo[ $base ] );
@@ -531,8 +772,8 @@ class EasyOpt_Cloud_CSS {
 		}
 
 		if ( class_exists( 'EasyOpt_Unused_CSS' ) ) {
-			EasyOpt_Unused_CSS::clear_type_used_css( $base );
-			EasyOpt_Unused_CSS::clear_type_used_css( $base . '-mobile' );
+			EasyOpt_Unused_CSS::clear_type_used_css( $owner );
+			EasyOpt_Unused_CSS::clear_type_used_css( $owner . '-mobile' );
 		}
 		if ( class_exists( 'EasyOpt_Cache' ) && method_exists( 'EasyOpt_Cache', 'clear_url' ) && '' !== $url ) {
 			EasyOpt_Cache::clear_url( $url );
@@ -548,9 +789,12 @@ class EasyOpt_Cloud_CSS {
 		$s    = is_array( $s ) ? $s : array();
 		$jobs = get_option( self::OPT );
 		$wait = 0;
+		$fail = 0;
 		foreach ( is_array( $jobs ) ? $jobs : array() as $e ) {
 			if ( in_array( $e['status'] ?? '', array( 'wanted', 'pending' ), true ) ) {
 				$wait++;
+			} elseif ( 'failed' === ( $e['status'] ?? '' ) ) {
+				$fail++;
 			}
 		}
 		return array(
@@ -560,6 +804,11 @@ class EasyOpt_Cloud_CSS {
 			'spent'      => ! empty( $s['spent'] ) && gmdate( 'Y-m' ) === $s['spent'],
 			'rendering'  => $wait,
 			'ready'      => count( (array) glob( self::dir() . '*.json' ) ),
+			// (2.9.1) Pages whose render failed (they use the local engine
+			// for a day) and why the last one did.
+			'failed'     => $fail,
+			'lastError'  => $fail ? sanitize_key( (string) ( $s['last_error'] ?? '' ) ) : '',
+			'pausedTill' => (int) ( $s['pause_until'] ?? 0 ) > time() ? (int) $s['pause_until'] : 0,
 		);
 	}
 }

@@ -39,7 +39,10 @@ if ( get_option( 'easyopt_tracking_optin', '' ) === 'yes' ) {
             'site_url'       => home_url(),
             'event'          => 'uninstall',
             'plugin_slug'    => 'easy-optimizer',
-            'plugin_version' => defined( 'EASYOPT_VERSION' ) ? EASYOPT_VERSION : '',
+            // (2.9.1) Core loads only this file on delete, so EASYOPT_VERSION
+            // is never defined here and every uninstall row had no version
+            // (audit TR-12). Read it from the plugin header instead.
+            'plugin_version' => defined( 'EASYOPT_VERSION' ) ? EASYOPT_VERSION : (string) ( get_file_data( __DIR__ . '/easy-optimizer.php', array( 'Version' => 'Version' ) )['Version'] ?? '' ),
             'wp_version'     => get_bloginfo( 'version' ),
             'php_version'    => phpversion(),
         ) ),

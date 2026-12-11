@@ -940,6 +940,18 @@ class EasyOpt_LazyLoad {
      *  Image-dimension lookup (unchanged from 1.5.3)
      * ───────────────────────────────────────────── */
 
+    /**
+     * (2.9.1) The file's own width and height, from the same saved list Add
+     * Missing Dimensions uses. For the image CDN's srcset, which is built
+     * before this pass adds width/height to a bare <img>.
+     *
+     * @param string $url Image address (origin or CDN-wrapped).
+     * @return int[]|false [ width, height ], or false when the file is not on this server.
+     */
+    public static function file_dims( $url ) {
+        return self::get_image_dims( (string) $url );
+    }
+
     private static function get_image_dims( $url ) {
 
         $cache_key = md5( $url );

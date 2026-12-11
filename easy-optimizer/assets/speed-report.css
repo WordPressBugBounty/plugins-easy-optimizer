@@ -1,4 +1,4 @@
-/* Easy Optimizer 2.9.0, Speed Report: the report page, the dashboard line and
+/* Easy Optimizer 2.9.1, Speed Report (readable source; ships as speed-report.min.css, built by tools/min-speed-report.js): the report page, the dashboard line and
    the Speed column in the posts list. Drawn by assets/speed-report.js.
    Status is always a colour, a shape and a word. */
 
@@ -273,23 +273,31 @@
 .d-new.is-bad > .sr-ico { color: var(--sr-r-fg); }
 
 /* ── posts list: the Speed column ── */
-.fixed .column-easyopt_speed { width: 15.5em; }
+/* (2.9.1) Narrow: icon actions and tighter score pills, so Title keeps its width.
+   "100 / 100" still fits on one line. */
+.fixed .column-easyopt_speed { width: 10em; }
+.ca .sr-score { padding: 2px 6px; gap: 4px; }
 .eosr-mark { width: 16px; height: 16px; border-radius: 5px; background: linear-gradient(135deg, var(--sr-brand), var(--sr-brand2)); display: inline-grid; place-items: center; color: #fff; margin-right: 6px; vertical-align: -3px; }
 .eosr-mark svg { width: 10px; height: 10px; fill: currentColor; }
+.eosr-left[hidden] { display: none; }
 .eosr-left { float: left; display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: #646970; margin: 6px 8px 0 4px; }
 .eosr-cell.is-busy { opacity: .5; pointer-events: none; }
 .eosr-cell.is-new .sr-score { animation: sr-pop .6s ease-out; }
 @keyframes sr-pop { 0% { transform: scale(.8); } 60% { transform: scale(1.08); } 100% { transform: scale(1); } }
 .ca { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
-.ca__row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.ca__row { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .ca__dev { display: inline-flex; align-items: center; gap: 3px; color: var(--sr-mute); font-size: 11px; }
 .ca__meta { font-size: 12px; color: #646970; }
-.ca__acts { font-size: 12.5px; display: flex; gap: 2px 0; flex-wrap: wrap; align-items: center; color: #c3c4c7; }
-.ca__acts > * + *::before { content: "|"; color: #c3c4c7; margin: 0 6px; font-weight: 400; }
+.ca__acts { font-size: 12.5px; display: flex; gap: 4px; flex-wrap: wrap; align-items: center; color: #c3c4c7; }
 .ca__acts a, .ca__acts button { color: #2271b1; text-decoration: none; background: none; border: 0; padding: 0; cursor: pointer; font-size: 12.5px; font-family: inherit; line-height: 1.6; }
 .ca__acts a:hover, .ca__acts button:hover { color: #135e96; text-decoration: underline; }
 .ca__acts .lock { color: var(--sr-brand); display: inline-flex; align-items: center; gap: 3px; font-weight: 600; }
-.ca__btn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid #2271b1; color: #2271b1; background: #f6f7f7; border-radius: 3px; padding: 3px 9px; font-size: 12.5px; cursor: pointer; font-family: inherit; line-height: 1.6; }
+.ca__nb { white-space: nowrap; }
+.ca__acts .ca__ib { display: inline-grid; place-items: center; width: 26px; height: 24px; padding: 0; border: 1px solid #dcdcde; border-radius: 4px; background: #fff; color: #2271b1; line-height: 0; }
+.ca__acts .ca__ib:hover { border-color: #2271b1; color: #135e96; background: #f6f7f7; text-decoration: none; }
+.ca__acts .ca__ib:focus-visible { outline: 2px solid #2271b1; outline-offset: 1px; }
+.ca__acts .ca__ib.lock { color: var(--sr-brand); }
+.ca__btn { display: inline-flex; align-items: center; gap: 5px; border: 1px solid #2271b1; color: #2271b1; background: #f6f7f7; border-radius: 3px; padding: 3px 9px; font-size: 12.5px; cursor: pointer; font-family: inherit; line-height: 1.6; }
 .ca__btn:hover { background: #f0f0f1; border-color: #0a4b78; color: #0a4b78; }
 .ca__spin { display: inline-flex; align-items: center; gap: 7px; color: #50575e; font-size: 12.5px; }
 .ca__err { color: var(--sr-r-fg); font-size: 12.5px; }

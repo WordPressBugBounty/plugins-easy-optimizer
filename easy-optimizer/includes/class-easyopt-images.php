@@ -215,7 +215,8 @@ class EasyOpt_Images {
         }
         if ( 'create' === $context ) {
             if ( ! self::$browser_sizes ) {
-                self::enqueue( array( (int) $attachment_id ) );
+                // (2.9.1) Started after the upload's response (EasyOpt_Queue::start_queue_deferred()).
+                self::enqueue( array( (int) $attachment_id ), 'shutdown' );
             }
         } elseif ( 'update' === $context && ! self::has_been_attempted( $attachment_id ) ) {
             if ( ! self::$after_save ) {
@@ -244,7 +245,7 @@ class EasyOpt_Images {
     public static function enqueue_after_save() {
         $ids              = array_keys( self::$after_save );
         self::$after_save = array();
-        self::enqueue( $ids );
+        self::enqueue( $ids, 'shutdown' );
     }
 
     /**
@@ -373,10 +374,11 @@ class EasyOpt_Images {
      * Queue attachments for optimization.
      *
      * @param int[] $ids
-     * @param bool  $start Dispatch runners now. enqueue_library() passes false
+     * @param bool|string $start Dispatch runners now. enqueue_library() passes false
      *                     and starts once at the end — starting per page sent
      *                     a fresh batch of runners every 200 rows, before the
      *                     first ones had claimed anything to count as active.
+     *                     (2.9.1) 'shutdown': after the response is out.
      * @return int Number queued.
      */
     public static function enqueue( array $ids, $start = true ) {
@@ -391,7 +393,9 @@ class EasyOpt_Images {
         if ( $n ) {
             // Queued images leave the cached "untouched" count (see stats()).
             delete_transient( self::STATS_CACHE );
-            if ( $start ) {
+            if ( 'shutdown' === $start ) {
+                $q->start_queue_deferred();
+            } elseif ( $start ) {
                 $q->start_queue();
             }
         }
@@ -439,36 +443,13 @@ class EasyOpt_Images {
         $total = 0;
 
         do {
-            $ids = get_posts( array(
-                'post_type'              => 'attachment',
-                'post_status'            => 'inherit',
-                'post_mime_type'         => self::MIME,
-                'posts_per_page'         => 200,
-                'paged'                  => $paged,
-                'fields'                 => 'ids',
-                'no_found_rows'          => true,
-                'update_post_meta_cache' => false,
-                'update_post_term_cache' => false,
-            ) );
+            $ids = self::library_page_ids( $paged );
 
             if ( empty( $ids ) ) {
                 break;
             }
 
-            $pending = array();
-            foreach ( $ids as $id ) {
-                // Skip anything already ATTEMPTED, not just anything with a
-                // variant: an image that can never shrink (or that failed) has
-                // meta with optimized_at but no variants, and must not be
-                // re-encoded on every "Optimize all" — that is work that can
-                // never complete and shows no progress.
-                if ( ! self::has_been_attempted( $id ) ) {
-                    $pending[] = $id;
-                }
-            }
-            if ( $pending ) {
-                $total += self::enqueue( $pending, false );
-            }
+            $total += self::enqueue_unattempted( $ids );
 
             $paged++;
             if ( $limit > 0 && $total >= $limit ) {
@@ -480,6 +461,61 @@ class EasyOpt_Images {
             self::queue( self::HOOK_OPTIMIZE )->start_queue();
         }
         return $total;
+    }
+
+    /** Images per library page. */
+    const LIBRARY_PAGE = 200;
+
+    /** (2.9.1) One page of the library's image ids. */
+    private static function library_page_ids( $paged ) {
+        return get_posts( array(
+            'post_type'              => 'attachment',
+            'post_status'            => 'inherit',
+            'post_mime_type'         => self::MIME,
+            'posts_per_page'         => self::LIBRARY_PAGE,
+            'paged'                  => max( 1, (int) $paged ),
+            'fields'                 => 'ids',
+            'no_found_rows'          => true,
+            'update_post_meta_cache' => false,
+            'update_post_term_cache' => false,
+        ) );
+    }
+
+    /** Queue the ids not tried yet, without starting the queue. */
+    private static function enqueue_unattempted( array $ids ) {
+        $pending = array();
+        foreach ( $ids as $id ) {
+            // Skip anything already ATTEMPTED, not just anything with a
+            // variant: an image that can never shrink (or that failed) has
+            // meta with optimized_at but no variants, and must not be
+            // re-encoded on every "Optimize all" — that is work that can
+            // never complete and shows no progress.
+            if ( ! self::has_been_attempted( $id ) ) {
+                $pending[] = $id;
+            }
+        }
+        return $pending ? self::enqueue( $pending, false ) : 0;
+    }
+
+    /**
+     * (2.9.1) One page of enqueue_library(), for "Optimize all": a library of
+     * 10,000 images was read and queued in one admin request, past proxy
+     * timeouts. The panel asks for the next page until there is none; the
+     * queue starts after the last one (or within a minute, from the
+     * watchdog, if the panel is closed first).
+     *
+     * @param int $paged Page, from 1.
+     * @return array{queued:int,next:int} next is 0 after the last page.
+     */
+    public static function enqueue_library_page( $paged ) {
+        $paged = max( 1, (int) $paged );
+        $ids   = self::library_page_ids( $paged );
+        $n     = $ids ? self::enqueue_unattempted( $ids ) : 0;
+        $next  = count( $ids ) < self::LIBRARY_PAGE ? 0 : $paged + 1;
+        if ( 0 === $next ) {
+            self::queue( self::HOOK_OPTIMIZE )->start_queue();
+        }
+        return array( 'queued' => $n, 'next' => $next );
     }
 
     /* ───────────────────────────────────────────────

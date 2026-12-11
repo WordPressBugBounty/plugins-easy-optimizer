@@ -40,8 +40,12 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 class EasyOpt_Preconnect {
 
-    /** Maximum number of hints emitted (filterable). */
-    const DEFAULT_MAX = 6;
+    /**
+     * Maximum number of preconnects on the page, the page's own included
+     * (filterable). (2.9.1) Was 6 of ours on top of the page's own; PageSpeed
+     * warns past 4 in total.
+     */
+    const DEFAULT_MAX = 4;
 
     /**
      * Origins that must be opened with crossorigin (CORS-mode fetches).
@@ -80,11 +84,11 @@ class EasyOpt_Preconnect {
      * already hints are removed separately by existing_hint_hosts().
      */
     private static $fetching_rels = array(
+        // (2.9.1) prefetch / prerender dropped: they fetch for a later page,
+        // at idle, so a preconnect for them sits unused during this load.
         'stylesheet'                   => 1,
         'preload'                      => 1,
         'modulepreload'                => 1,
-        'prefetch'                     => 1,
-        'prerender'                    => 1,
         'icon'                         => 1,
         'apple-touch-icon'             => 1,
         'apple-touch-icon-precomposed' => 1,
@@ -157,6 +161,11 @@ class EasyOpt_Preconnect {
 
         $max  = (int) apply_filters( 'easyopt_preconnect_max', self::DEFAULT_MAX );
         $max  = max( 1, min( 12, $max ) );
+        // (2.9.1) The page's own preconnects use the same budget.
+        $max -= self::count_preconnects( $haystack );
+        if ( $max < 1 ) {
+            return $html;
+        }
         $tags = '';
         $n    = 0;
 
@@ -235,20 +244,26 @@ class EasyOpt_Preconnect {
 
         $values = array();
 
-        // <script src>, <img src>, <source src/srcset> — plus
-        // (2.5.5) the data-* forms our own passes produce: legacy lazyload
-        // moves src→data-src / srcset→data-srcset and backgrounds become
-        // data-bg, which made CDN image origins invisible to this scanner on
-        // exactly the pages that were rewritten.
+        // <script src>, <img src/srcset>, <source srcset/src>, <iframe src>.
+        //
+        // (2.9.1) Only what the browser fetches while the page first renders.
+        // A preconnect for anything later is opened, sits idle and is closed
+        // again, and PageSpeed lists it as "Unused preconnect". The 2.5.5 scan
+        // also read data-src / data-srcset / data-bg (lazy images and
+        // backgrounds) and matched data-easyopt-src, so the hosts of scripts
+        // Delay JS holds back (Google Tag Manager), video placeholders and
+        // lazy iframes (YouTube, Vimeo) were preconnected on every page. The
+        // image CDN host still gets its slot through easyopt_preconnect_origins.
         //
         // (2.5.6) <link> is NOT matched here — it is handled below, gated on
         // rel, because most <link> elements never trigger a fetch.
-        if ( preg_match_all(
-            '/<(?:script|img|source|iframe|div|section|span|figure)\b[^>]*?\b(?:href|src|srcset|imagesrcset|data-src|data-srcset|data-bg)\s*=\s*(["\'])(.*?)\1/is',
-            $html,
-            $m
-        ) ) {
-            $values = $m[2];
+        if ( preg_match_all( '/<(script|img|source|iframe)\b[^>]*>/is', $html, $tm, PREG_SET_ORDER ) ) {
+            foreach ( $tm as $t ) {
+                $u = self::early_url( strtolower( $t[1] ), $t[0] );
+                if ( '' !== $u ) {
+                    $values[] = $u;
+                }
+            }
         }
 
         // (2.5.6) <link> — only the rel values that actually open a
@@ -332,6 +347,92 @@ class EasyOpt_Preconnect {
          * @param string $site_host The current site's host.
          */
         return (array) apply_filters( 'easyopt_preconnect_discovered', $origins, $site_host );
+    }
+
+    /**
+     * (2.9.1) The URL a tag fetches while the page first renders, or '' when
+     * it fetches later (on interaction, on scroll, on click) or not at all.
+     *
+     * @param string $tag    Lowercase tag name: script, img, source or iframe.
+     * @param string $markup The opening tag.
+     * @return string
+     */
+    private static function early_url( $tag, $markup ) {
+        $a = self::attrs( $markup );
+        $v = function ( $name ) use ( $a ) {
+            return isset( $a[ $name ] ) ? trim( (string) $a[ $name ] ) : '';
+        };
+        $lazy = ( 'lazy' === strtolower( $v( 'loading' ) ) );
+
+        switch ( $tag ) {
+            case 'script':
+                // Delay JS holds a script back as type="easyoptscript"; other
+                // plugins use their own types, and JSON / templates fetch
+                // nothing. Only a JavaScript type loads now.
+                $type = strtolower( $v( 'type' ) );
+                if ( '' !== $type && ! in_array( $type, array( 'text/javascript', 'application/javascript', 'module', 'text/ecmascript', 'application/ecmascript', 'text/jscript' ), true ) ) {
+                    return '';
+                }
+                return $v( 'src' );
+
+            case 'iframe':
+                // srcdoc wins over src: a video placeholder whose player loads
+                // on click. A lazy iframe loads on scroll.
+                if ( isset( $a['srcdoc'] ) || $lazy ) {
+                    return '';
+                }
+                return $v( 'src' );
+
+            case 'img':
+                if ( $lazy ) {
+                    return '';
+                }
+                // data-src / data-srcset (script lazy loaders) are not read.
+                return '' !== $v( 'src' ) ? $v( 'src' ) : $v( 'srcset' );
+
+            default: // <source> inside <picture>, <video>, <audio>
+                return '' !== $v( 'srcset' ) ? $v( 'srcset' ) : $v( 'src' );
+        }
+    }
+
+    /**
+     * (2.9.1) Attributes of one opening tag, names lowercased, first one wins.
+     * Quoted values are consumed whole, so markup inside a value (srcdoc)
+     * is never read as an attribute.
+     *
+     * @param string $markup
+     * @return array name => value ('' for a bare attribute)
+     */
+    private static function attrs( $markup ) {
+        $out  = array();
+        $body = preg_replace( '/^<[a-z0-9]+/i', '', (string) $markup );
+        if ( ! preg_match_all( '/([^\s=\/>"\']+)(?:\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>]+)))?/', (string) $body, $m, PREG_SET_ORDER ) ) {
+            return $out;
+        }
+        foreach ( $m as $x ) {
+            $name = strtolower( $x[1] );
+            if ( isset( $out[ $name ] ) ) {
+                continue;
+            }
+            if ( isset( $x[4] ) && '' !== $x[4] ) {
+                $out[ $name ] = $x[4];
+            } elseif ( isset( $x[3] ) && '' !== $x[3] ) {
+                $out[ $name ] = $x[3];
+            } else {
+                $out[ $name ] = isset( $x[2] ) ? $x[2] : '';
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * (2.9.1) Number of preconnect <link>s the page already has.
+     *
+     * @param string $html Buffer slice.
+     * @return int
+     */
+    private static function count_preconnects( $html ) {
+        return (int) preg_match_all( '/<link\b[^>]*?\brel\s*=\s*(["\'])\s*preconnect\s*\1[^>]*>/is', $html );
     }
 
     /**

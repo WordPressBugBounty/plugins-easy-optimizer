@@ -565,6 +565,32 @@ class EasyOpt_Config {
         self::update_many( array( 'easyopt_delay_js_exclude_jquery' => 1 ) );
     }
 
+    /**
+     * (2.9.1) One-time, on update from before 2.9.1: Smart CSS Remove now
+     * shares one render per post type, through the same setting as local
+     * Used CSS's "One CSS per post type". A site on Remove that had switched
+     * that off (in 2.9.0 the option was hidden once Pro was on) gets it on,
+     * so every Remove site starts on shared renders. It stays a normal
+     * setting: turning it off again afterwards is kept.
+     *
+     * @param string $from The version installed before this update ('' on a fresh install).
+     */
+    public static function migrate_remove_post_types( $from ) {
+        if ( '' === (string) $from || version_compare( (string) $from, '2.9.1', '>=' ) ) {
+            return;
+        }
+        $raw = self::raw_settings();
+        if ( ! array_key_exists( 'easyopt_unused_css_post_types_only', $raw )
+            || 1 === (int) $raw['easyopt_unused_css_post_types_only'] ) {
+            return;
+        }
+        if ( ! (int) self::get( 'unused_css', 0 ) || ! (int) self::get( 'cloud_unused_css', 0 )
+            || 'critical' === self::get( 'cloud_css_mode', 'remove' ) ) {
+            return;
+        }
+        self::update_many( array( 'easyopt_unused_css_post_types_only' => 1 ) );
+    }
+
     /** (2.8.0) Is the Delay JS engine on? Honours a not-yet-migrated method = defer. */
     public static function js_delay_on() {
         return 1 === (int) self::get( 'delay_js', 0 ) && 'defer' !== self::get( 'delay_js_method', 'delay' );

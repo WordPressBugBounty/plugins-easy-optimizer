@@ -7,16 +7,19 @@
  *
  * Events sent (only after opt-in):
  *  Lifecycle:    activation, deactivation (+reason), heartbeat, uninstall
- *  Smart Images: smartimg_delivering, smartimg_fallback (+reason),
- *                smartimg_disconnected (tab-view and connect-attempt
- *                events retired in 2.7.3)
- *  Core health:  wizard_completed (+preset), safe_mode_triggered (+trigger),
+ *  Smart Images: smartimg_fallback (+reason) when Pro delivery stops
+ *                (smartimg_delivering / smartimg_disconnected retired in
+ *                2.9.1: they had no caller; the Pro funnel's `disconnected`
+ *                carries the reason now)
+ *  Core health:  wizard_completed (+preset), safe_mode_triggered (+trigger,
+ *                +from), debug_issue_result (+feature, +result),
  *                error_occurred (+code, throttled 1/code/day)
  *
- * Payload fields: site_id (SHA-256 of normalised domain + AUTH_SALT),
+ * Payload fields: site_id (a hash of the normalised domain; the server keys
+ * on the domain itself, so it identifies the site and is not anonymous),
  * site_url, plugin slug/version, WP/PHP version, server software, hosting
  * provider, WooCommerce flag, and — on activation/heartbeat — feature flags
- * marked user-set ("u") vs default ("d").
+ * marked user-set ("u") vs default ("d") plus a few named modes.
  *
  * Never collected: email, IP address, theme, locale, site content, or any
  * personal data beyond the site URL itself.
@@ -45,7 +48,6 @@ class EasyOpt_Tracker {
     const OPTIN_ASKED    = 'easyopt_tracking_asked_at';
     const VERSION_KEY    = 'easyopt_tracked_version';
     const PLUGIN_SLUG    = 'easy-optimizer';
-    const REASK_INTERVAL = 604800;
 
     /** Pending deactivation reason (written by the modal, read by the hook). */
     const DEACT_REASON_KEY = 'easyopt_deact_reason';
@@ -71,6 +73,7 @@ class EasyOpt_Tracker {
 
         // Loose-coupling entry point: do_action( 'easyopt_track_error', 'EO_CODE' )
         add_action( 'easyopt_track_error', array( __CLASS__, 'error' ), 10, 2 );
+        add_action( 'easyopt_trk_send_error', array( __CLASS__, 'send_error' ), 10, 1 );
     }
 
     /* ── Opt-in state ───────────────────────────────────────────────────── */
@@ -150,7 +153,15 @@ class EasyOpt_Tracker {
     }
 
     public static function on_deactivation() {
-        $stored = get_option( self::DEACT_REASON_KEY, array() );
+        // (2.9.1) The reason rides in the deactivation request itself (the
+        // row link's URL, or the bulk form), checked against its own nonce.
+        // It used to arrive only by a separate admin-ajax call raced against
+        // a 1.5 s timer, and on slow hosts the deactivation won and the
+        // reason was lost (audit TR-04). The stored option stays the fallback.
+        $stored = self::request_reason();
+        if ( ! $stored ) {
+            $stored = get_option( self::DEACT_REASON_KEY, array() );
+        }
         $meta   = array();
         if ( is_array( $stored ) && ! empty( $stored['reason'] ) ) {
             $meta['reason'] = sanitize_key( $stored['reason'] );
@@ -175,6 +186,25 @@ class EasyOpt_Tracker {
         if ( $ts ) {
             wp_unschedule_event( $ts, self::CRON_HOOK );
         }
+    }
+
+    /** The reason sent with the deactivation request, or array(). */
+    private static function request_reason() {
+        // phpcs:disable WordPress.Security.NonceVerification -- verified just below.
+        $nonce  = isset( $_REQUEST['_eodn'] ) ? sanitize_text_field( wp_unslash( $_REQUEST['_eodn'] ) ) : '';
+        $reason = isset( $_REQUEST['easyopt_deact'] ) ? sanitize_key( wp_unslash( $_REQUEST['easyopt_deact'] ) ) : '';
+        $note   = isset( $_REQUEST['easyopt_note'] ) ? sanitize_text_field( wp_unslash( $_REQUEST['easyopt_note'] ) ) : '';
+        // phpcs:enable
+        if ( '' === $reason || ! in_array( $reason, self::deact_reasons(), true )
+            || ! current_user_can( 'activate_plugins' ) || ! wp_verify_nonce( $nonce, 'easyopt_deact_nonce' ) ) {
+            return array();
+        }
+        return array( 'reason' => $reason, 'note' => mb_substr( $note, 0, 300 ) );
+    }
+
+    /** The reasons the deactivation modal offers. */
+    private static function deact_reasons() {
+        return array( 'temporary', 'broke_site', 'switching', 'too_complex', 'missing_feature', 'no_longer_needed', 'other' );
     }
 
     public static function send_heartbeat() {
@@ -210,7 +240,18 @@ class EasyOpt_Tracker {
         if ( is_array( $extra ) && ! empty( $extra ) ) {
             $meta['extra'] = array_slice( array_map( 'sanitize_text_field', array_map( 'strval', $extra ) ), 0, 3 );
         }
-        self::send( 'error_occurred', $meta );
+        // (2.9.1) Errors are raised mid-request, often a visitor's (a cache
+        // write, a Used CSS build). Even a non-blocking send costs that
+        // request about a second (WordPress floors cURL timeouts to 1 s), so
+        // the send waits for WP-Cron.
+        wp_schedule_single_event( time(), 'easyopt_trk_send_error', array( $meta ) );
+    }
+
+    /** Cron: send one queued error_occurred. */
+    public static function send_error( $meta ) {
+        if ( is_array( $meta ) && ! empty( $meta['code'] ) ) {
+            self::send( 'error_occurred', $meta );
+        }
     }
 
     /** Wizard finished — {preset, smartimg_taken}. */
@@ -223,55 +264,23 @@ class EasyOpt_Tracker {
         ) );
     }
 
-    /** Safe Mode engaged — {trigger: user|auto}. */
-    public static function safe_mode_triggered( $trigger = 'user' ) {
-        self::send( 'safe_mode_triggered', array( 'trigger' => sanitize_key( $trigger ) ) );
+    /** Safe Mode engaged — {trigger: user|auto, from: the preset it replaced}. */
+    public static function safe_mode_triggered( $trigger = 'user', $from = '' ) {
+        $meta = array( 'trigger' => sanitize_key( $trigger ) );
+        if ( '' !== (string) $from ) {
+            $meta['from'] = sanitize_key( $from );
+        }
+        self::send( 'safe_mode_triggered', $meta );
     }
 
     /* ── Smart Images funnel ────────────────────────────────────────────── */
 
 
     /**
-     * Probe-state transition. Called from connect / test / reprobe whenever a
-     * fresh probe state is known. Emits:
-     *  - smartimg_delivering ONCE per connection when state becomes 'ok'
-     *  - smartimg_fallback {reason} (daily-throttled) for stuck states
+     * Delivery interrupted — {reason: quota|trial_expired|moved|revoked|…}.
+     * (2.9.1) Sent when Pro delivery goes from on to off (EasyOpt_CDN_Cloud),
+     * and on a revoke. The probe-state sender went with the v2.5 CDN.
      */
-    public static function smartimg_state( $state ) {
-        $state = sanitize_key( (string) $state );
-
-        if ( 'ok' === $state ) {
-            if ( ! get_option( self::DELIVERING_FLAG ) ) {
-                update_option( self::DELIVERING_FLAG, time(), false );
-                self::send( 'smartimg_delivering' );
-            }
-            return;
-        }
-
-        $reason = '';
-        if ( 'origin_blocked' === $state ) {
-            $reason = 'firewall';
-        } elseif ( 'ssl_pending' === $state || 'warming' === $state ) {
-            // Transient by design — only report if it persists past the
-            // self-heal window (first sighting sets a marker; a repeat
-            // sighting 10+ minutes later reports it).
-            $first = (int) get_option( 'easyopt_trk_ssl_first', 0 );
-            if ( ! $first ) {
-                update_option( 'easyopt_trk_ssl_first', time(), false );
-                return;
-            }
-            if ( ( time() - $first ) < 600 ) {
-                return;
-            }
-            $reason = 'ssl';
-        }
-        if ( '' === $reason ) {
-            return;
-        }
-        self::smartimg_fallback( $reason );
-    }
-
-    /** Delivery interrupted — {reason: quota|firewall|ssl|revoked|moved|error}. */
     public static function smartimg_fallback( $reason ) {
         $reason = sanitize_key( $reason );
         $tkey   = 'easyopt_trk_si_fb_' . $reason;
@@ -282,27 +291,6 @@ class EasyOpt_Tracker {
         self::send( 'smartimg_fallback', array( 'reason' => $reason ) );
     }
 
-    /** User disconnected the license from this site. */
-    public static function smartimg_disconnected() {
-        delete_option( self::DELIVERING_FLAG );
-        delete_option( 'easyopt_trk_ssl_first' );
-        self::send( 'smartimg_disconnected' );
-    }
-
-    /** Quota crossing detector — call with fresh usage numbers. */
-    public static function smartimg_quota_check( $used, $quota ) {
-        if ( $quota <= 0 ) {
-            return;
-        }
-        if ( $used >= $quota ) {
-            if ( ! get_option( self::QUOTA_FLAG ) ) {
-                update_option( self::QUOTA_FLAG, time(), false );
-                self::smartimg_fallback( 'quota' );
-            }
-        } else {
-            delete_option( self::QUOTA_FLAG ); // back under quota → re-arm
-        }
-    }
 
     /* ── Deactivation-reason modal (plugins.php) ────────────────────────── */
 
@@ -312,8 +300,7 @@ class EasyOpt_Tracker {
             wp_send_json_error( 'Unauthorized', 403 );
         }
         $reason  = sanitize_key( $_POST['reason'] ?? '' );
-        $allowed = array( 'temporary', 'broke_site', 'switching', 'too_complex', 'missing_feature', 'no_longer_needed', 'other' );
-        if ( ! in_array( $reason, $allowed, true ) ) {
+        if ( ! in_array( $reason, self::deact_reasons(), true ) ) {
             wp_send_json_error( 'Invalid reason', 400 );
         }
         update_option( self::DEACT_REASON_KEY, array(
@@ -367,17 +354,62 @@ class EasyOpt_Tracker {
         <script>
         (function(){
             var link = document.querySelector('[data-slug="easy-optimizer"] .deactivate a, #deactivate-easy-optimizer');
-            if (!link) { return; }
+            var bulk = document.getElementById('bulk-action-form');
+            if (!link && !bulk) { return; }
             var overlay = document.getElementById('easyopt-deact-overlay');
             var submit  = document.getElementById('easyopt-deact-submit');
             var note    = document.getElementById('easyopt-deact-note');
+            var nonce   = '<?php echo esc_js( $nonce ); ?>';
             var href    = '';
+            var form    = null; // (2.9.1) set when the bulk form is waiting
+            var passed  = false;
 
-            link.addEventListener('click', function(e){
-                e.preventDefault();
-                href = link.href;
-                overlay.style.display = 'block';
-            });
+            // (2.9.1) Go on with the deactivation, carrying the reason in the
+            // request itself: the row link's URL, or the bulk form (TR-04).
+            function go(reason, text){
+                overlay.style.display = 'none';
+                if (form) {
+                    if (reason) {
+                        [['easyopt_deact', reason], ['easyopt_note', text || ''], ['_eodn', nonce]].forEach(function(p){
+                            var i = document.createElement('input');
+                            i.type = 'hidden'; i.name = p[0]; i.value = p[1];
+                            form.appendChild(i);
+                        });
+                    }
+                    passed = true;
+                    form.submit();
+                    return;
+                }
+                if (reason) {
+                    href += (href.indexOf('?') < 0 ? '?' : '&') + 'easyopt_deact=' + encodeURIComponent(reason)
+                        + '&easyopt_note=' + encodeURIComponent((text || '').slice(0, 300)) + '&_eodn=' + encodeURIComponent(nonce);
+                }
+                window.location = href;
+            }
+
+            if (link) {
+                link.addEventListener('click', function(e){
+                    e.preventDefault();
+                    href = link.href;
+                    form = null;
+                    overlay.style.display = 'block';
+                });
+            }
+            // (2.9.1) Bulk "Deactivate" with Easy Optimizer ticked asked
+            // nothing (TR-05). The same modal, once, then the form goes on.
+            if (bulk) {
+                bulk.addEventListener('submit', function(e){
+                    if (passed) { return; }
+                    var a1 = bulk.querySelector('select[name="action"]');
+                    var a2 = bulk.querySelector('select[name="action2"]');
+                    var act = (a1 && a1.value !== '-1') ? a1.value : (a2 ? a2.value : '');
+                    var ours = bulk.querySelector('input[name="checked[]"][value^="easy-optimizer/"]:checked');
+                    if ('deactivate-selected' !== act || !ours) { return; }
+                    e.preventDefault();
+                    form = bulk;
+                    overlay.style.display = 'block';
+                });
+            }
             overlay.addEventListener('click', function(e){ if (e.target === overlay) { overlay.style.display = 'none'; } });
             document.getElementById('easyopt-deact-cancel').addEventListener('click', function(e){
                 e.preventDefault(); overlay.style.display = 'none';
@@ -389,21 +421,21 @@ class EasyOpt_Tracker {
                 });
             });
             document.getElementById('easyopt-deact-skip').addEventListener('click', function(e){
-                e.preventDefault(); window.location = href;
+                e.preventDefault(); go('', '');
             });
             submit.addEventListener('click', function(){
                 var sel = document.querySelector('input[name="easyopt_deact_reason"]:checked');
-                if (!sel) { window.location = href; return; }
+                if (!sel) { go('', ''); return; }
                 submit.disabled = true;
+                // Kept as a fallback for a request that loses its query
+                // string (a proxy or security plugin rewriting the URL).
                 var data = new FormData();
                 data.append('action', 'easyopt_deact_reason');
-                data.append('nonce', '<?php echo esc_js( $nonce ); ?>');
+                data.append('nonce', nonce);
                 data.append('reason', sel.value);
                 data.append('note', note.value || '');
-                fetch(ajaxurl, {method:'POST', body:data, credentials:'same-origin'})
-                    .finally(function(){ window.location = href; });
-                // Fail-safe: never trap the user if the request hangs.
-                setTimeout(function(){ window.location = href; }, 1500);
+                try { fetch(ajaxurl, {method:'POST', body:data, credentials:'same-origin', keepalive:true}); } catch (err) {}
+                go(sel.value, note.value || '');
             });
         })();
         </script>
@@ -433,6 +465,9 @@ class EasyOpt_Tracker {
             'bloat_wc_cart_fragments',
             'seo_crawlable_links', 'seo_image_alts',
             'img_opt', // Smart Images delivery toggle
+            // (2.9.1) Pro and the main 2.8/2.9 switches (audit TR-14).
+            'cloud_unused_css', 'cloud_assets', 'images', 'defer_js',
+            'object_cache', 'psi_auto',
         );
 
         $stored   = get_option( 'easyopt_settings', array() );
@@ -453,6 +488,15 @@ class EasyOpt_Tracker {
             $flags[ $key ] = ( $user_set ? 'u' : 'd' ) . $val;
         }
         return $flags;
+    }
+
+    /** (2.9.1) Settings that are a mode, not on/off: their value, as set. */
+    private static function get_feature_modes() {
+        $out = array();
+        foreach ( array( 'cloud_css_mode', 'unused_css_behavior' ) as $key ) {
+            $out[ $key ] = substr( sanitize_key( (string) EasyOpt_Config::get( $key, '' ) ), 0, 20 );
+        }
+        return $out;
     }
 
     /* ── Hosting detection ──────────────────────────────────────────────── */
@@ -492,7 +536,7 @@ class EasyOpt_Tracker {
         return '';
     }
 
-    /* ── Domain → anonymous site id ─────────────────────────────────────── */
+    /* ── Domain → site id (identifies the site; see the header) ─────────── */
 
     private static function normalise_domain( $url ) {
         $parsed = wp_parse_url( $url );
@@ -563,7 +607,8 @@ class EasyOpt_Tracker {
         // Feature flags ride on activation + heartbeat so the server's
         // latest-row state is never stale, marked user-set vs default.
         if ( 'heartbeat' === $event || 'activation' === $event ) {
-            $body['features'] = self::get_feature_flags();
+            $body['features']   = self::get_feature_flags();
+            $body['features_s'] = self::get_feature_modes();
         }
 
         $headers = array( 'Content-Type' => 'application/json' );

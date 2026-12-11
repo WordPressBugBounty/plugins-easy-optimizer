@@ -24,9 +24,11 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 class EasyOpt_LCP {
 
-    const DB_VERSION   = '2.0';
+    // (2.9.1) 2.1: rows measured before the beacon stopped at Delay JS's
+    // release are emptied once on update (see maybe_install_table()).
+    const DB_VERSION   = '2.1';
     const TTL_DAYS     = 30;
-    const MIN_LCP_SIZE = 10000; // pixels² — filter out tiny icons / noise
+    const MIN_LCP_SIZE = 10000; // pixels² — floor for the beacon's no-LCP-API fallback scan only (2.9.1)
     const MOBILE_BREAK = 768;   // viewport bucket threshold in px
 
     /** Hard cap on stored LCP rows (LRU-evicted beyond this). Filterable.
@@ -167,6 +169,16 @@ class EasyOpt_LCP {
                 $wpdb->query( "DROP TABLE IF EXISTS {$table}" );
                 self::flush_all_cache_rows();
                 $exists = false;
+            } elseif ( version_compare( $prev, '2.1', '<' ) ) {
+                // (2.9.1) Empty once. Older beacons kept recording after Delay
+                // JS released held-back content (a hero that PageSpeed never
+                // sees) and dropped small LCPs such as logos; a stored row
+                // stops the page being measured again for 30 days. Cached pages
+                // still carry the old preloads and no beacon, so
+                // easyopt_finalize_install() clears the page cache once.
+                $wpdb->query( "TRUNCATE TABLE {$table}" );
+                self::flush_all_cache_rows();
+                update_option( 'easyopt_lcp_reset_purge', 1, false );
             }
         }
 
@@ -514,7 +526,12 @@ class EasyOpt_LCP {
         if ( ! in_array( $viewport, array( 'mobile', 'desktop' ), true ) ) {
             return;
         }
-        if ( $lcp_size < self::MIN_LCP_SIZE ) {
+        // (2.9.1) No 10,000 px² floor here any more: the browser already chose
+        // this element as the LCP. A 30px-high logo on a page whose hero is
+        // held back by Delay JS was dropped, so the page was never measured,
+        // the logo stayed lazy and the beacon loaded on every visit. The
+        // beacon's fallback scan (browsers without the LCP API) keeps the floor.
+        if ( $lcp_size < 1 ) {
             return;
         }
 

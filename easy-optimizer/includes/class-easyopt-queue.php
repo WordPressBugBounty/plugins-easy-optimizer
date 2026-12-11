@@ -348,6 +348,44 @@ class EasyOpt_Queue {
         self::dispatch_runners( $this->group_name, $this->callback_action );
     }
 
+    /** @var array (2.9.1) Queues start_queue_deferred() asked for in this request. */
+    private static $deferred = array();
+
+    /**
+     * (2.9.1) start_queue() for a request someone is waiting on (a visitor's
+     * page, an upload): the dispatch happens at shutdown, once the response
+     * has gone out. WordPress floors the non-blocking loopback's timeout to
+     * one second, so dispatching inline made the first uncached visitor wait
+     * about 1 s more. Where PHP cannot finish the response early, nothing is
+     * sent from this request: the watchdog starts the queue within a minute.
+     */
+    public function start_queue_deferred() {
+        if ( ! self::$deferred ) {
+            add_action( 'shutdown', array( __CLASS__, 'dispatch_deferred' ), 1000 );
+        }
+        self::$deferred[ $this->group_name . '|' . $this->callback_action ] = array( $this->group_name, $this->callback_action );
+    }
+
+    /** @internal shutdown, priority 1000 (after WordPress flushed the output buffers). */
+    public static function dispatch_deferred() {
+        $todo           = self::$deferred;
+        self::$deferred = array();
+        if ( ! $todo ) {
+            return;
+        }
+        if ( function_exists( 'fastcgi_finish_request' ) ) {
+            fastcgi_finish_request();
+        } elseif ( function_exists( 'litespeed_finish_request' ) ) {
+            litespeed_finish_request();
+        } else {
+            self::setup_watchdog();
+            return;
+        }
+        foreach ( $todo as $q ) {
+            self::dispatch_runners( $q[0], $q[1] );
+        }
+    }
+
     /**
      * Total live work for this (group, callback) — pending + processing.
      * Completed tasks are deleted; failed tasks are NOT counted (UI can

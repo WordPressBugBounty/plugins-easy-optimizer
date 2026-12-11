@@ -305,6 +305,45 @@ function ConfirmModal({ open, title, message, confirmLabel, onConfirm, onCancel,
                 onCancel();
         } }, React.createElement("div", { className: "easyopt-popup", role: "dialog", "aria-modal": "true", style: { maxWidth: '440px' } }, React.createElement("div", { className: "easyopt-popup-header" }, React.createElement("h2", { className: "easyopt-popup-title" }, title), React.createElement("button", { type: "button", className: "easyopt-popup-close", onClick: onCancel }, "\u00D7")), React.createElement("div", { className: "easyopt-popup-body" }, React.createElement("p", { style: { margin: 0, fontSize: '13px', lineHeight: '1.6' } }, message)), React.createElement("div", { className: "easyopt-popup-footer" }, React.createElement("button", { type: "button", className: "button button-secondary easyopt-popup-cancel", onClick: onCancel }, "Cancel"), React.createElement("button", { type: "button", className: danger ? 'button eop-snap-delete' : 'button button-primary', onClick: onConfirm }, confirmLabel || 'Confirm')))));
 }
+// (2.9.1) Disconnect, with an optional reason. The reason goes to FluxPress
+// with the site's address, so a disconnect is never a mystery. Every button is
+// type="button" and Enter is stopped in the note: the admin app sits inside one
+// outer form, and Enter there presses Safe Mode.
+const DISCONNECT_REASONS = [
+    "Just testing, or temporary",
+    "Too expensive",
+    "It didn't make my site faster",
+    "Something on my site broke",
+    "Moving to another site or host",
+    "Other",
+];
+function DisconnectModal({ open, title, message, onConfirm, onCancel }) {
+    const [why, setWhy] = useState('');
+    const [note, setNote] = useState('');
+    useEffect(() => {
+        if (open) {
+            setWhy('');
+            setNote('');
+        }
+    }, [open]);
+    if (!open)
+        return null;
+    const reason = () => {
+        const n = note.trim();
+        return (why && n ? why + ' \u2014 ' + n : (why || n)).slice(0, 255);
+    };
+    // A portal: both buttons sit inside a <p>, which may not hold the dialog.
+    return wp.element.createPortal(React.createElement("div", { className: "easyopt-popup-overlay open", onClick: (e) => {
+            if (e.target === e.currentTarget)
+                onCancel();
+        } }, React.createElement("div", { className: "easyopt-popup", role: "dialog", "aria-modal": "true", "aria-labelledby": "eop-disc-title", style: { maxWidth: '460px' } }, React.createElement("div", { className: "easyopt-popup-header" }, React.createElement("h2", { className: "easyopt-popup-title", id: "eop-disc-title" }, title), React.createElement("button", { type: "button", className: "easyopt-popup-close", "aria-label": "Close", onClick: onCancel }, "\u00D7")), React.createElement("div", { className: "easyopt-popup-body" }, React.createElement("p", { style: { margin: '0 0 12px', fontSize: '13px', lineHeight: '1.6' } }, message), React.createElement("fieldset", { style: { margin: 0, padding: 0, border: 0 } }, React.createElement("legend", { style: { fontSize: '13px', fontWeight: 600, marginBottom: '6px' } }, "Why are you disconnecting? (optional)"), DISCONNECT_REASONS.map((r) => React.createElement("label", { key: r, style: { display: 'block', fontSize: '13px', margin: '0 0 6px', cursor: 'pointer' } }, React.createElement("input", { type: "radio", name: "eop-disc-why", value: r, checked: why === r, onChange: () => setWhy(r), style: { marginRight: '6px' } }), r))), React.createElement("input", { type: "text", value: note, maxLength: 200, placeholder: "Anything else? (optional)", "aria-label": "Anything else? (optional)", style: { width: '100%', marginTop: '6px' },
+        onChange: (e) => setNote(e.target.value),
+        onKeyDown: (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+            }
+        } })), React.createElement("div", { className: "easyopt-popup-footer" }, React.createElement("button", { type: "button", className: "button button-secondary easyopt-popup-cancel", onClick: onCancel }, "Cancel"), React.createElement("button", { type: "button", className: "button eop-snap-delete", onClick: () => onConfirm(reason()) }, "Disconnect")))), document.body);
+}
 function PopupField({ name, title, help, placeholder, value, onChange, compact }) {
     const [open, setOpen] = useState(false);
     const lines = (value || '').split(/\r\n|\r|\n/).filter((s) => s.trim().length > 0).length;
@@ -1128,6 +1167,14 @@ function rerenderCost(cc, n) {
     }
     return s;
 }
+// (2.9.1) Why the last Smart CSS render failed, for the chip's tooltip.
+function smartCssFailReason(code) {
+    const why = code === 'empty' ? 'The last render came back with no CSS.'
+        : code === 'unreachable' ? "Easy Optimizer's servers didn't answer."
+            : code === 'bad_request' ? 'The page address was refused.'
+                : 'The last render failed.';
+    return why + ' These pages use Delay for a day, then try again.';
+}
 function CssSubPanel({ settings, onChange }) {
     const [cssMsg, setCssMsg] = useState('');
     const clearCSS = () => { setCssMsg('Clearing…'); api.post('/css/clear').then((r) => { setCssMsg(r?.message || 'Done!'); setTimeout(() => setCssMsg(''), 4000); }); };
@@ -1169,17 +1216,19 @@ function CssSubPanel({ settings, onChange }) {
     const n = (v) => Number(v || 0).toLocaleString();
     const cloudChip = cloudOn && React.createElement("div", { className: "eop-cloudchip" }, React.createElement("span", { className: "eop-cloudchip__dot" + (cc.spent ? ' is-spent' : '') }), React.createElement("b", null, "Easy Optimizer Pro"), cc.pagesLimit > 0 && React.createElement("span", { className: "eop-cloudchip__part" }, cc.spent
         ? "This month's " + n(cc.pagesLimit) + " pages are used"
-        : n(cc.pagesUsed) + " of " + n(cc.pagesLimit) + " pages this month"), cc.rendering > 0 && React.createElement("span", { className: "eop-cloudchip__part eop-cloudchip__live" }, n(cc.rendering) + " rendering"), React.createElement("span", { className: "eop-tip", tabIndex: 0, "data-tip": cc.spent ? "New pages use Delay until next month." : "A new page uses Delay for a minute or two, until its render is back.", "aria-label": cc.spent ? "New pages use Delay until next month." : "A new page uses Delay for a minute or two, until its render is back." }, React.createElement(Icon, { id: "info", cls: "eop-icon eop-icon--xs" })));
+        : n(cc.pagesUsed) + " of " + n(cc.pagesLimit) + " pages this month"), cc.rendering > 0 && React.createElement("span", { className: "eop-cloudchip__part eop-cloudchip__live" }, n(cc.rendering) + " rendering"), 
+    // (2.9.1) Renders that failed were never shown: those pages quietly used Delay.
+    cc.failed > 0 && React.createElement("span", { className: "eop-cloudchip__part", title: smartCssFailReason(cc.lastError) }, n(cc.failed) + " couldn't render"), React.createElement("span", { className: "eop-tip", tabIndex: 0, "data-tip": cc.spent ? "New pages use Delay until next month." : "A new page uses Delay for a minute or two, until its render is back.", "aria-label": cc.spent ? "New pages use Delay until next month." : "A new page uses Delay for a minute or two, until its render is back." }, React.createElement(Icon, { id: "info", cls: "eop-icon eop-icon--xs" })));
     const advLists = ['easyopt_unused_css_exclude_selectors', 'easyopt_unused_css_exclude_stylesheets', 'easyopt_unused_css_exclude_urls', 'easyopt_unused_css_passthrough_stylesheets', 'easyopt_unused_css_include_inline'];
     const advCount = listCount(settings, advLists);
     const method = settings.easyopt_unused_css_method === 'file' ? 'file' : 'inline';
     return (React.createElement(CardPage, { id: "css" }, React.createElement(MasterCard, { name: "easyopt_unused_css", title: "Optimize CSS Delivery", desc: "Each page gets only the CSS it needs, right in the page, so it shows sooner. Logged-in users get your normal CSS.", settings: settings, onChange: onChange, always: React.createElement(Collapsible, { title: "How it works" }, React.createElement("p", null, "Themes and plugins load CSS for everything they can do. A page often uses a tenth of it."), React.createElement("p", null, "Easy Optimizer finds the CSS each page uses and puts it in the page, so the page shows without waiting for CSS files."), React.createElement("p", null, React.createElement("strong", null, "Delay"), " and ", React.createElement("strong", null, "Async"), " find the used CSS on your server by reading the page’s HTML. Your full CSS files still load afterwards, for styles that scripts add later."), React.createElement("p", null, React.createElement("strong", null, "Remove"), " opens each page in a real browser with Easy Optimizer Pro, scrolls it and clicks menus, sliders and pop-ups. The CSS the page used is kept and the unused CSS is removed, together with your full CSS files."), React.createElement("p", null, React.createElement("strong", null, "Critical CSS"), " uses the same real-browser check, but keeps only the CSS for the first screen in the page. Your full CSS files load right after."))
-    }, React.createElement("div", { className: "eop-field-label" }, "How should the rest of your CSS load?"), React.createElement(OptionCards, { value: choice, options: cssModes, onPick: pickCss }), cloudOn && cloudChip, !cc.entitled && React.createElement("button", { type: "button", className: "eop-prohint", onClick: () => openPro('css') }, React.createElement(Icon, { id: "lock", cls: "eop-icon eop-icon--xs" }), React.createElement("span", null, React.createElement("strong", null, "Remove"), " and ", React.createElement("strong", null, "Critical CSS"), " use Smart CSS: every page is tested in a real browser, for maximum accuracy."), React.createElement("span", { className: "eop-prohint__more" }, "See Pro ", React.createElement(Icon, { id: "chev-right", cls: "eop-icon eop-icon--xs" }))), choice === 'remove' && React.createElement(InfoNote, null, "Categories, tags and other archives use Delay, and so do posts on sites with more than 500 of them."), 
+    }, React.createElement("div", { className: "eop-field-label" }, "How should the rest of your CSS load?"), React.createElement(OptionCards, { value: choice, options: cssModes, onPick: pickCss }), cloudOn && cloudChip, !cc.entitled && React.createElement("button", { type: "button", className: "eop-prohint", onClick: () => openPro('css') }, React.createElement(Icon, { id: "lock", cls: "eop-icon eop-icon--xs" }), React.createElement("span", null, React.createElement("strong", null, "Remove"), " and ", React.createElement("strong", null, "Critical CSS"), " use Smart CSS: every page is tested in a real browser, for maximum accuracy."), React.createElement("span", { className: "eop-prohint__more" }, "See Pro ", React.createElement(Icon, { id: "chev-right", cls: "eop-icon eop-icon--xs" }))), choice === 'remove' && !postTypesOn && React.createElement(InfoNote, null, "Categories, tags and other archives use Delay, and so do posts on sites with more than 500 of them."), 
     // (2.9.0) Critical CSS is always in the page: no delivery choice there.
     choice !== 'critical' && React.createElement(Fragment, null, React.createElement("div", { className: "eop-field-label" }, "Put the used CSS"), React.createElement("div", { className: "eop-seg", role: "radiogroup" }, React.createElement("button", { type: "button", role: "radio", "aria-checked": method === 'inline' ? 'true' : 'false', className: "eop-seg__btn" + (method === 'inline' ? ' is-on' : ''), onClick: () => onChange('easyopt_unused_css_method', 'inline') }, "In the page", React.createElement("span", { className: "eop-seg__tag" }, "Fastest")), React.createElement("button", { type: "button", role: "radio", "aria-checked": method === 'file' ? 'true' : 'false', className: "eop-seg__btn" + (method === 'file' ? ' is-on' : ''), onClick: () => onChange('easyopt_unused_css_method', 'file') }, "In a .css file")), React.createElement("p", { className: "eop-help" }, "Use a file only if your used CSS is very large (over 500 KB).")), 
-    // (2.9.0) Remove renders each URL, so sharing per type does not
-    // apply (hidden); Critical CSS always shares (a plain line).
-    !cloudOn && React.createElement(Check, { name: "easyopt_unused_css_post_types_only", label: "One CSS per post type", bold: true, on: postTypesOn, settings: settings, onChange: onChange, desc: "Pages each get their own. All posts share one, all products another, all categories another. Good for sites with many posts." }), choice === 'critical' && React.createElement(InfoNote, null, "Pages each get their own. Posts, products and categories share one per type."), React.createElement(Collapsible, { title: "Exclusions and advanced", badge: advCount ? React.createElement(CardBadge, { tone: "muted", text: advCount + " set" }) : null }, React.createElement("div", { className: "eop-chipgrid eop-chipgrid--2" }, React.createElement(ChipList, { name: "easyopt_unused_css_exclude_selectors", title: "Always keep these selectors", example: ".my-class", help: ".card keeps every rule that uses it, like .card:hover or .menu .card. For .card-title, add it too. Upper and lower case must match.", settings: settings, onChange: onChange }), React.createElement(ChipList, { name: "easyopt_unused_css_exclude_stylesheets", title: "Skip these stylesheets", example: "dashicons.min.css", help: "File name or handle. Minify CSS skips them too.", settings: settings, onChange: onChange }), React.createElement(ChipList, { name: "easyopt_unused_css_exclude_urls", title: "Skip these pages", example: "/checkout/", help: "A URL or part of one.", settings: settings, onChange: onChange }), React.createElement(ChipList, { name: "easyopt_unused_css_passthrough_stylesheets", title: "Load these stylesheets whole", example: "/uploads/elementor/css/post-", help: "Builder CSS already made per page. Divi’s /et-cache/ is always included.", settings: settings, onChange: onChange }), React.createElement(ChipList, { name: "easyopt_unused_css_include_inline", title: "Include these inline styles", example: "wp-custom-css", help: "<style> blocks in the page to trim like a CSS file.", settings: settings, onChange: onChange }))), React.createElement(CardActions, null, React.createElement("button", { type: "button", className: "button button-secondary", onClick: clearCSS }, choice === 'critical' ? "Clear Critical CSS" : "Clear Used CSS"), cloudOn && React.createElement("button", { type: "button", className: "button button-secondary", onClick: () => setAskRerender(true) }, choice === 'critical' ? "Re-render Critical CSS" : "Re-render Used CSS"), React.createElement("span", { className: "eop-help eop-help--inline" }, "Clears cached pages too."), cssMsg && React.createElement("span", { style: { color: 'var(--eop-success)', fontSize: '13px' } }, cssMsg)), React.createElement(ConfirmModal, { open: askRerender, title: "Render every page again?", message: rerenderCost(cc, n), confirmLabel: "Re-render", onConfirm: rerenderCSS, onCancel: () => setAskRerender(false) })), React.createElement(MasterCard, { name: "easyopt_minify_css", title: "Minify CSS", desc: "Removes spaces and comments from CSS files.", settings: settings, onChange: onChange })));
+    // (2.9.0) Critical CSS always shares (a plain line). (2.9.1) Remove
+    // shares too when this is on: one render per type, plus a few.
+    !cloudOn && React.createElement(Check, { name: "easyopt_unused_css_post_types_only", label: "One CSS per post type", bold: true, on: postTypesOn, settings: settings, onChange: onChange, desc: "Pages each get their own. All posts share one, all products another, all categories another. Good for sites with many posts." }), choice === 'remove' && React.createElement(Check, { name: "easyopt_unused_css_post_types_only", label: "One render per post type", bold: true, on: postTypesOn, settings: settings, onChange: onChange, desc: "Pages each get their own render. All posts share one, all products another, all categories another, with a few more renders when a page shows something new. Uses far fewer of your monthly pages. Off: every post and product is rendered on its own." }), choice === 'critical' && React.createElement(InfoNote, null, "Pages each get their own. Posts, products and categories share one per type."), React.createElement(Collapsible, { title: "Exclusions and advanced", badge: advCount ? React.createElement(CardBadge, { tone: "muted", text: advCount + " set" }) : null }, React.createElement("div", { className: "eop-chipgrid eop-chipgrid--2" }, React.createElement(ChipList, { name: "easyopt_unused_css_exclude_selectors", title: "Always keep these selectors", example: ".my-class", help: ".card keeps every rule that uses it, like .card:hover or .menu .card. For .card-title, add it too. Upper and lower case must match.", settings: settings, onChange: onChange }), React.createElement(ChipList, { name: "easyopt_unused_css_exclude_stylesheets", title: "Skip these stylesheets", example: "dashicons.min.css", help: "File name or handle. Minify CSS skips them too.", settings: settings, onChange: onChange }), React.createElement(ChipList, { name: "easyopt_unused_css_exclude_urls", title: "Skip these pages", example: "/checkout/", help: "A URL or part of one.", settings: settings, onChange: onChange }), React.createElement(ChipList, { name: "easyopt_unused_css_passthrough_stylesheets", title: "Load these stylesheets whole", example: "/uploads/elementor/css/post-", help: "Builder CSS already made per page. Divi’s /et-cache/ is always included.", settings: settings, onChange: onChange }), React.createElement(ChipList, { name: "easyopt_unused_css_include_inline", title: "Include these inline styles", example: "wp-custom-css", help: "<style> blocks in the page to trim like a CSS file.", settings: settings, onChange: onChange }))), React.createElement(CardActions, null, React.createElement("button", { type: "button", className: "button button-secondary", onClick: clearCSS }, choice === 'critical' ? "Clear Critical CSS" : "Clear Used CSS"), cloudOn && React.createElement("button", { type: "button", className: "button button-secondary", onClick: () => setAskRerender(true) }, choice === 'critical' ? "Re-render Critical CSS" : "Re-render Used CSS"), React.createElement("span", { className: "eop-help eop-help--inline" }, "Clears cached pages too."), cssMsg && React.createElement("span", { style: { color: 'var(--eop-success)', fontSize: '13px' } }, cssMsg)), React.createElement(ConfirmModal, { open: askRerender, title: "Render every page again?", message: rerenderCost(cc, n), confirmLabel: "Re-render", onConfirm: rerenderCSS, onCancel: () => setAskRerender(false) })), React.createElement(MasterCard, { name: "easyopt_minify_css", title: "Minify CSS", desc: "Removes spaces and comments from CSS files.", settings: settings, onChange: onChange })));
 }
 // (2.9.0) A list edited in place: type and press Enter (or a comma) to add,
 // × or Backspace to remove. Stored one per line, like the pop-up lists.
@@ -1413,6 +1462,20 @@ function LocalImageEngine({ settings, onChange }) {
         } }); })
             .catch(() => setBusy(''));
     };
+    // (2.9.1) The library is queued a page (200 images) per request.
+    const optimizeAll = () => {
+        setBusy('optimize');
+        const step = (page) => api.post('/images/optimize', { page: page }).then((r) => {
+            if (r && r.more && r.page) {
+                return step(r.page);
+            }
+            setBusy('');
+            load().then((x) => { if (x && x.running) {
+                poll();
+            } });
+        });
+        step(1).catch(() => setBusy(''));
+    };
     const qualityOpts = (lo, hi) => {
         const out = [];
         for (let v = hi; v >= lo; v -= 5) {
@@ -1442,7 +1505,7 @@ function LocalImageEngine({ settings, onChange }) {
         ? React.createElement("span", null, React.createElement("span", { className: "eop-imgstat__spin" }), " Restoring originals \u2014 ", React.createElement("strong", null, nf(restoring)), " to go")
         : running
             ? React.createElement("span", null, React.createElement("span", { className: "eop-imgstat__spin" }), " Optimizing \u2014 ", React.createElement("strong", null, nf(processed) + " of " + nf(total)), " done, ", nf(pending), " to go")
-            : React.createElement("span", null, React.createElement("strong", null, nf(done) + " of " + nf(total) + " images"), " optimized", stats.saved > 0 ? React.createElement("span", null, " \u00b7 ", React.createElement("strong", null, stats.saved_human), " saved") : null)), React.createElement("div", { className: "eop-imgstat__pct" }, pct + "%")), React.createElement("div", { className: "eop-imgstat__bar" }, React.createElement("div", { className: "eop-imgstat__fill" + (running ? " is-running" : ""), style: { width: pct + '%' } })), (skipped + failed) > 0 && React.createElement("p", { className: "description", style: { margin: '8px 0 0', color: 'var(--eop-warn-fg, #92400e)' } }, nf(skipped + failed) + " couldn't be optimized (unsupported, animated, too large, or already small) and were skipped."), excluded > 0 && React.createElement("p", { className: "description", style: { margin: '8px 0 0' } }, nf(excluded) + " restored to the original in the Media Library. Bulk runs leave " + (excluded === 1 ? "it" : "them") + " alone."), React.createElement("p", { style: { margin: '14px 0 0' } }, React.createElement("button", { type: "button", className: "button button-primary", disabled: !!busy || running || stats.remaining === 0, onClick: () => act('/images/optimize', 'optimize') }, running ? (restoringOnly ? 'Restoring\u2026' : 'Optimizing\u2026') : (stats.remaining > 0 ? 'Optimize ' + nf(stats.remaining) + ' remaining' : 'All images optimized')), 
+            : React.createElement("span", null, React.createElement("strong", null, nf(done) + " of " + nf(total) + " images"), " optimized", stats.saved > 0 ? React.createElement("span", null, " \u00b7 ", React.createElement("strong", null, stats.saved_human), " saved") : null)), React.createElement("div", { className: "eop-imgstat__pct" }, pct + "%")), React.createElement("div", { className: "eop-imgstat__bar" }, React.createElement("div", { className: "eop-imgstat__fill" + (running ? " is-running" : ""), style: { width: pct + '%' } })), (skipped + failed) > 0 && React.createElement("p", { className: "description", style: { margin: '8px 0 0', color: 'var(--eop-warn-fg, #92400e)' } }, nf(skipped + failed) + " couldn't be optimized (unsupported, animated, too large, or already small) and were skipped."), excluded > 0 && React.createElement("p", { className: "description", style: { margin: '8px 0 0' } }, nf(excluded) + " restored to the original in the Media Library. Bulk runs leave " + (excluded === 1 ? "it" : "them") + " alone."), React.createElement("p", { style: { margin: '14px 0 0' } }, React.createElement("button", { type: "button", className: "button button-primary", disabled: !!busy || running || stats.remaining === 0, onClick: optimizeAll }, running ? (restoringOnly ? 'Restoring\u2026' : 'Optimizing\u2026') : (stats.remaining > 0 ? 'Optimize ' + nf(stats.remaining) + ' remaining' : 'All images optimized')), 
     // Drops the queue; the image being encoded finishes, finished
     // images stay optimized, and "Optimize N remaining" resumes.
     running && React.createElement("button", { type: "button", className: "button", style: { marginLeft: '8px' }, disabled: !!busy, onClick: () => act('/images/stop', 'stop') }, busy === 'stop' ? 'Stopping\u2026' : 'Stop'), React.createElement("button", { type: "button", className: "button", style: { marginLeft: '8px' }, disabled: !!busy || running || done === 0,
@@ -1510,6 +1573,14 @@ function claimTrial(r, onPending) {
             }
             const next = () => { api.post('/cloud/claim', {}).then(handle); };
             api.post('/cloud/baseline', {}).then(next, next);
+            return;
+        }
+        // (2.9.1) The key is in; connecting is its own request ("Connecting
+        // this site…" stays on screen meanwhile).
+        if (res && res.claim) {
+            api.post('/cloud/claim', {}).then(handle, () => { if (onPending) {
+                onPending(null);
+            } });
             return;
         }
         if (res && res.retry && tries < 4) {
@@ -1725,6 +1796,7 @@ function FluxPressPanel({ settings, onChange, switchTab, showToast, psiData }) {
     // so the same ask is never on screen twice.
     const heroRef = React.useRef(null);
     const [heroSeen, setHeroSeen] = React.useState(true);
+    const [askDisc, setAskDisc] = React.useState(false);
     React.useEffect(() => {
         const el = heroRef.current;
         if (!el || typeof IntersectionObserver === 'undefined') {
@@ -1803,13 +1875,11 @@ function FluxPressPanel({ settings, onChange, switchTab, showToast, psiData }) {
             say((r && r.message) || NO_SERVER_MSG, 'error');
         });
     };
-    const disconnect = () => {
-        if (!window.confirm('Disconnect Easy Optimizer Pro? Everything goes back to running on your own server. Nothing breaks.')) {
-            return;
-        }
+    const disconnect = (reason) => {
+        setAskDisc(false);
         setBusy(true);
         say('Disconnecting\u2026', 'info');
-        api.post('/cloud/disconnect', {}).then((r) => {
+        api.post('/cloud/disconnect', { reason: reason || '' }).then((r) => {
             if (r && r.success) {
                 window.location.reload();
                 return;
@@ -1972,7 +2042,7 @@ function FluxPressPanel({ settings, onChange, switchTab, showToast, psiData }) {
     const planText = live
         ? (trial ? (daysLeft > 1 ? "Trial · " + daysLeft + " days left" : daysLeft === 1 ? "Trial · ends tomorrow" : "Trial") : "Pro")
         : (trialOver ? "Trial ended" : u.reason === 'quota' ? "Pro · allowance used" : "Not active");
-    const acct = connected ? React.createElement("details", { className: "eop-pro-acct" }, React.createElement("summary", null, "Account & license"), React.createElement("div", { className: "eop-pro-acct__grid" }, React.createElement("span", null, "Account"), React.createElement("span", null, React.createElement("code", null, d.account)), React.createElement("span", null, "Plan"), React.createElement("span", null, planText), forcedNames.length ? React.createElement("span", null, "Turned on by Pro") : null, forcedNames.length ? React.createElement("span", null, forcedNames.join(', ') + ". " + (inactive ? "They stay on while Pro is off. " : "") + "Disconnecting puts each one back the way it was.") : null, React.createElement("span", null), React.createElement("span", null, React.createElement("button", { type: "button", className: "eop-pro-quiet", disabled: busy, onClick: disconnect }, "Disconnect this site")))) : null;
+    const acct = connected ? React.createElement("details", { className: "eop-pro-acct" }, React.createElement("summary", null, "Account & license"), React.createElement("div", { className: "eop-pro-acct__grid" }, React.createElement("span", null, "Account"), React.createElement("span", null, React.createElement("code", null, d.account)), React.createElement("span", null, "Plan"), React.createElement("span", null, planText), forcedNames.length ? React.createElement("span", null, "Turned on by Pro") : null, forcedNames.length ? React.createElement("span", null, forcedNames.join(', ') + ". " + (inactive ? "They stay on while Pro is off. " : "") + "Disconnecting puts each one back the way it was.") : null, React.createElement("span", null), React.createElement("span", null, React.createElement("button", { type: "button", className: "eop-pro-quiet", disabled: busy, onClick: () => setAskDisc(true) }, "Disconnect this site"), React.createElement(DisconnectModal, { open: askDisc, title: "Disconnect Easy Optimizer Pro?", message: "Everything goes back to running on your own server. Nothing breaks.", onConfirm: disconnect, onCancel: () => setAskDisc(false) })))) : null;
     // ── What Pro did (live only) ──
     const kpi = (k, before, after) => React.createElement("div", { className: "eop-pro-kpi", key: k }, React.createElement("div", { className: "eop-pro-kpi__k" }, k), React.createElement("div", { className: "eop-pro-kpi__v" }, React.createElement("s", null, before), React.createElement("span", { className: "eop-pro-kpi__arr" }, "→"), after), React.createElement("div", { className: "eop-pro-kpi__d" + (after - before >= 3 ? '' : ' is-flat') }, (after - before >= 0 ? '+' : '') + (after - before) + " since Pro"));
     const kpis = [];
@@ -2035,6 +2105,7 @@ function AdaptiveImagesPanel({ settings, onChange, applyServerSettings }) {
     const [keyInput, setKeyInput] = useState('');
     const [fallback, setFallback] = useState('');
     const [upgradeUrl, setUpgradeUrl] = useState('');
+    const [askDisc, setAskDisc] = useState(false);
     const refresh = useCallback(() => {
         api.get('/cloud/usage').then((r) => {
             setCloud(r || null);
@@ -2143,13 +2214,12 @@ function AdaptiveImagesPanel({ settings, onChange, applyServerSettings }) {
     };
     // Lost keys are now recovered through the Freemius customer portal
     // (keyBox links to it), so the old /cloud/resend flow is gone.
-    const doDisconnect = () => {
-        if (!confirm('Disconnect Easy Optimizer Cloud? Images will be served from your own server again.'))
-            return;
+    const doDisconnect = (reason) => {
+        setAskDisc(false);
         setBusy(true);
         setMsg('Disconnecting…');
         setMsgColor(noteColor('info'));
-        api.post('/cloud/disconnect', {}).then((r) => {
+        api.post('/cloud/disconnect', { reason: reason || '' }).then((r) => {
             if (r && r.success) {
                 window.location.reload();
                 return;
@@ -2217,7 +2287,7 @@ function AdaptiveImagesPanel({ settings, onChange, applyServerSettings }) {
             ? (onTrial ? (trialOver ? 'Trial ended' : 'Trial') : 'Serving from your own server')
             : (onTrial
                 ? (trialOver ? 'Trial ended' : (daysLeft > 0 ? 'Trial · ' + daysLeft + (daysLeft === 1 ? ' day left' : ' days left') : 'Trial'))
-                : 'Paid plan'), " · account ", React.createElement("code", null, cloud.account), React.createElement("button", { type: "button", className: "button button-secondary", style: { marginLeft: '12px' }, disabled: busy, onClick: doDisconnect }, "Disconnect")), inactive && React.createElement("p", { style: { margin: '10px 0 0', fontSize: '13px' } }, React.createElement("strong", null, "Serving from your own server right now. "), u.reason === 'trial_expired'
+                : 'Paid plan'), " · account ", React.createElement("code", null, cloud.account), React.createElement("button", { type: "button", className: "button button-secondary", style: { marginLeft: '12px' }, disabled: busy, onClick: () => setAskDisc(true) }, "Disconnect"), React.createElement(DisconnectModal, { open: askDisc, title: "Disconnect Easy Optimizer Pro?", message: "Images will be served from your own server again. Nothing breaks.", onConfirm: doDisconnect, onCancel: () => setAskDisc(false) })), inactive && React.createElement("p", { style: { margin: '10px 0 0', fontSize: '13px' } }, React.createElement("strong", null, "Serving from your own server right now. "), u.reason === 'trial_expired'
             ? "Your trial has ended. Easy Optimizer is still optimizing your images locally, for free — you are just not getting per-device sizes or edge delivery any more."
             : u.reason === 'quota'
                 ? "You've used this month's allowance. Optimization resumes when the month resets — your site is working normally in the meantime."
@@ -3227,9 +3297,9 @@ function DebugIssuesDrawer({ settings, onClose, switchTab }) {
         resultNode = createElement('div', { style: { marginTop: '14px' } }, !answered && createElement('div', null, createElement('div', {
             style: { fontSize: '13px', fontWeight: 700, marginBottom: '8px' }
         }, 'Did that fix the problem?'), createElement('div', { style: { display: 'flex', gap: '8px' } }, createElement('button', {
-            type: 'button', className: 'eop-btn eop-btn--soft eop-btn--sm', onClick: () => setAnswered('yes')
+            type: 'button', className: 'eop-btn eop-btn--soft eop-btn--sm', onClick: () => { setAnswered('yes'); api.post('/cloud/event', { event: 'debug_issue_result', feature: manualKeys.join(','), result: 'fixed' }); }
         }, 'Yes'), createElement('button', {
-            type: 'button', className: 'eop-btn eop-btn--ghost eop-btn--sm', onClick: () => setAnswered('no')
+            type: 'button', className: 'eop-btn eop-btn--ghost eop-btn--sm', onClick: () => { setAnswered('no'); api.post('/cloud/event', { event: 'debug_issue_result', feature: manualKeys.join(','), result: 'not_fixed' }); }
         }, 'No, still broken'))), answered && createElement('div', {
             style: {
                 border: '1px solid ' + ('yes' === answered ? 'var(--eop-ok, #10b981)' : 'var(--eop-warn, #f59e0b)'),
@@ -3624,20 +3694,30 @@ function App() {
         setPsiData(r);
         const running = r && r.job && r.job.status === 'running';
         if (running && !psiPollRef.current) {
-            psiPollRef.current = setInterval(() => api.get('/psi/data').then((rr) => {
-                setPsiData(rr);
-                maybeRunViaBrowser(rr);
-                if (!rr.job || rr.job.status !== 'running') {
-                    clearInterval(psiPollRef.current);
-                    psiPollRef.current = null;
-                    if (rr.job && rr.job.status === 'done')
-                        showToast('Speed test complete.', 'ok');
-                    else if (rr.job && rr.job.status === 'partial')
-                        showToast('Speed test finished with some failures.', 'error');
-                    else if (rr.job && rr.job.status === 'error')
-                        showToast((rr.job && rr.job.message) || 'Speed test failed.', 'error');
+            // (2.9.1) One request at a time: a slow answer is not stacked
+            // under the next tick's.
+            let inFlight = false;
+            psiPollRef.current = setInterval(() => {
+                if (inFlight) {
+                    return;
                 }
-            }), 5000);
+                inFlight = true;
+                api.get('/psi/data').then((rr) => {
+                    inFlight = false;
+                    setPsiData(rr);
+                    maybeRunViaBrowser(rr);
+                    if (!rr.job || rr.job.status !== 'running') {
+                        clearInterval(psiPollRef.current);
+                        psiPollRef.current = null;
+                        if (rr.job && rr.job.status === 'done')
+                            showToast('Speed test complete.', 'ok');
+                        else if (rr.job && rr.job.status === 'partial')
+                            showToast('Speed test finished with some failures.', 'error');
+                        else if (rr.job && rr.job.status === 'error')
+                            showToast((rr.job && rr.job.message) || 'Speed test failed.', 'error');
+                    }
+                }, () => { inFlight = false; });
+            }, 5000);
         }
     }), []);
     useEffect(() => { refreshPsi(); return () => { if (psiPollRef.current)

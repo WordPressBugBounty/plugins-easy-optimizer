@@ -59,11 +59,15 @@ class EasyOpt_Compat_Multilingual {
             $cookies = array();
         }
 
-        if ( self::polylang_active() ) {
+        // (2.9.1) Only where the cookie can pick the language. With the
+        // language in the path or the domain the URL already tells them
+        // apart: the cookies only cost the .htaccess fast path, and preload
+        // (which sends none) filled a file cookie visitors never got.
+        if ( self::polylang_active() && self::polylang_cookie_mode() ) {
             $cookies[] = 'pll_language';
         }
 
-        if ( self::wpml_active() ) {
+        if ( self::wpml_active() && self::wpml_cookie_mode() ) {
             $cookies[] = 'wp-wpml_current_language';
             $cookies[] = '_icl_current_language';
         }
@@ -92,6 +96,31 @@ class EasyOpt_Compat_Multilingual {
         return defined( 'POLYLANG_VERSION' )
             || function_exists( 'pll_current_language' )
             || class_exists( 'Polylang' );
+    }
+
+    /**
+     * (2.9.1) Polylang sets the language from the content (force_lang 0),
+     * where the home page follows the visitor's cookie. Directory (1),
+     * subdomain (2) and domain (3) modes put it in the URL. Unknown counts as
+     * cookie mode, as before.
+     *
+     * @return bool
+     */
+    private static function polylang_cookie_mode() {
+        $o = get_option( 'polylang' );
+        return ! is_array( $o ) || ! isset( $o['force_lang'] ) || 0 === (int) $o['force_lang'];
+    }
+
+    /**
+     * (2.9.1) WPML: directories (1) and domains (2) put the language in the
+     * URL; the parameter mode (3), or an unknown one, keeps the cookies.
+     *
+     * @return bool
+     */
+    private static function wpml_cookie_mode() {
+        $o = get_option( 'icl_sitepress_settings' );
+        $t = is_array( $o ) && isset( $o['language_negotiation_type'] ) ? (int) $o['language_negotiation_type'] : 0;
+        return ! in_array( $t, array( 1, 2 ), true );
     }
 
     /**

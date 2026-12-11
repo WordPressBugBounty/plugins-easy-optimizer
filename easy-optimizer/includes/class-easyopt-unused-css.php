@@ -111,6 +111,17 @@ class EasyOpt_Unused_CSS {
      *  by this one, so the page's own classes keep it. */
     private static $cloud_shared = false;
 
+    /** (2.9.1) strip_unused() could not afford the sheet: it stays as it is. */
+    private static $strip_skipped = false;
+
+    /** @var array (2.9.1) Remove, one page per answer: classes and ids on
+     *  this page that stylesheets have rules for and the render never saw
+     *  (markup added since). Empty, or {classes:map, ids:map}. */
+    private static $cloud_new = array();
+
+    /** (2.9.1) Selectors this build met that the render's answer does not list. */
+    private static $cloud_missing = 0;
+
     /* ───────────────────────────────────────────────
      *  Bootstrap – ALWAYS runs (admin + frontend)
      * ─────────────────────────────────────────────── */
@@ -200,9 +211,22 @@ class EasyOpt_Unused_CSS {
         // HTML in the runner's context, where the global query is the runner's,
         // not the target page's). Empty default → unchanged behaviour: derive
         // the type from the global query during a normal page render.
-        self::$page_context = self::get_url_type( apply_filters( 'easyopt_rucss_post_id', '' ) );
+        $easyopt_pin        = apply_filters( 'easyopt_rucss_post_id', '' );
+        self::$page_context = self::get_url_type( $easyopt_pin );
         if ( '' === self::$page_context ) {
             return $html;
+        }
+        // (2.9.1) With WPML or Polylang each language's front page and blog
+        // index get their own Used CSS (and Smart CSS answer): one shared file
+        // was built from whichever language came first, and the other lost
+        // its own rules (right-to-left ones included).
+        if ( 'front' === self::$page_context || 'home' === self::$page_context ) {
+            self::$page_context .= self::lang_suffix( (int) $easyopt_pin );
+        } elseif ( $easyopt_pin ) {
+            // A preload render pins the post: another language's front page
+            // is a page of its own to get_url_type().
+            $easyopt_lc = self::lang_contexts( self::$page_context, (int) $easyopt_pin );
+            self::$page_context = $easyopt_lc ? $easyopt_lc[0] : self::$page_context;
         }
 
         // ── Separate mobile / desktop Used CSS ──
@@ -236,7 +260,10 @@ class EasyOpt_Unused_CSS {
         self::$cloud_f      = null;
         self::$cloud_u      = null;
         self::$cloud_shared = false;
+        self::$cloud_new     = array();
+        self::$cloud_missing = 0;
         $easyopt_cloud      = false;
+        $easyopt_recheck    = false;
         if ( class_exists( 'EasyOpt_Cloud_CSS' ) && EasyOpt_Cloud_CSS::enabled()
             && self::cloud_scope( self::$page_context ) ) {
             $easyopt_req_url = class_exists( 'EasyOpt_Cache' ) && method_exists( 'EasyOpt_Cache', 'current_request_url' )
@@ -359,6 +386,40 @@ class EasyOpt_Unused_CSS {
             }
         }
 
+        // ── (2.9.1) Smart CSS Remove: markup the render never saw ──
+        // One page per answer, and the original stylesheets are removed, so
+        // markup added since the render (a sale badge, an out-of-stock
+        // notice, a Customizer change) had no rules until the next render. A
+        // class or id on this page that a stylesheet has rules for and the
+        // render did not show is now kept by the page's own markup, and the
+        // page is rendered again. Each one asks once (the .cloud-new record).
+        // (2.9.1) A shared context already keeps the rules for this page's own
+        // markup; what a script adds to that markup on this page is still
+        // unseen, so this page is rendered too and its answer merged into the
+        // type's (a few per type, EasyOpt_Cloud_CSS::want_extra()).
+        if ( $easyopt_cloud && 'remove' === self::$cloud_mode ) {
+            self::$cloud_new = self::cloud_new_tokens( $html_clean );
+            if ( self::$cloud_new ) {
+                $easyopt_had = self::load_cloud_new();
+                if ( array_diff_key( self::$cloud_new['classes'], $easyopt_had['classes'] )
+                    || array_diff_key( self::$cloud_new['ids'], $easyopt_had['ids'] ) ) {
+                    self::save_cloud_new( array(
+                        'classes' => $easyopt_had['classes'] + self::$cloud_new['classes'],
+                        'ids'     => $easyopt_had['ids'] + self::$cloud_new['ids'],
+                    ) );
+                    if ( self::$cloud_shared ) {
+                        EasyOpt_Cloud_CSS::want_extra( self::$page_context, isset( $easyopt_req_url ) ? $easyopt_req_url : '' );
+                    } else {
+                        if ( $used_css_exists && class_exists( 'EasyOpt_Debug_Log' ) ) {
+                            EasyOpt_Debug_Log::info( 'rucss', sprintf( 'New markup on "%s" since its Smart CSS render: rebuilding with the page\'s own classes.', self::$page_context ) );
+                        }
+                        $used_css_exists = false;
+                        EasyOpt_Cloud_CSS::want( self::$page_context, isset( $easyopt_req_url ) ? $easyopt_req_url : '', true );
+                    }
+                }
+            }
+        }
+
         // ── (2.8.0) Stylesheet fingerprint ──
         // A Used CSS file was only ever rebuilt on a settings save, theme
         // switch, Customizer save or post save. A plugin or theme UPDATE (or
@@ -379,12 +440,13 @@ class EasyOpt_Unused_CSS {
                 if ( class_exists( 'EasyOpt_Debug_Log' ) ) {
                     EasyOpt_Debug_Log::info( 'rucss', sprintf( 'Stylesheets changed for "%s" since its Used CSS was built — rebuilding.', self::$page_context ) );
                 }
-                // (2.9.0) New CSS needs a new render; until it is back the
-                // rebuild uses the old answer, and the local rules for any
-                // selector it has not seen.
-                if ( $easyopt_cloud ) {
-                    EasyOpt_Cloud_CSS::want( self::$page_context, isset( $easyopt_req_url ) ? $easyopt_req_url : '', true );
-                }
+                // (2.9.0) The rebuild uses the old answer, and the local
+                // rules for any selector it has not seen. (2.9.1) A new
+                // render is asked for only when that rebuild meets selectors
+                // the answer does not list (below): a plugin or theme update
+                // that only changed file dates re-rendered, and charged,
+                // every page.
+                $easyopt_recheck = $easyopt_cloud;
                 if ( self::build_recently_failed() ) {
                     return $html;
                 }
@@ -458,8 +520,9 @@ class EasyOpt_Unused_CSS {
             if ( $easyopt_cloud ) {
                 $easyopt_ans = EasyOpt_Cloud_CSS::answer( self::$page_context );
                 if ( null === $easyopt_ans ) {
-                    // Unreadable answer: serve the page untouched, ask again.
-                    EasyOpt_Cloud_CSS::forget( self::$page_context );
+                    // Unreadable answer: serve the page untouched. (2.9.1) It is
+                    // dropped and the page uses the local engine for a day.
+                    EasyOpt_Cloud_CSS::discard( self::$page_context );
                     return $html;
                 }
                 self::$cloud_v = $easyopt_ans['v'];
@@ -507,6 +570,11 @@ class EasyOpt_Unused_CSS {
         $stylesheets_seen  = 0;       // candidate stylesheets considered
         $css_collected     = 0;       // stylesheets that yielded any CSS
 
+        // (2.9.1) Stylesheets a build could not afford to process keep their
+        // own <link>, on this build and on every page served from it.
+        $easyopt_skipped    = array();
+        $easyopt_skip_known = $used_css_exists ? self::load_skipped() : array();
+
         foreach ( $easyopt_items as $link ) {
 
             // (2.9.0) Remove: an inline <style>, in document order.
@@ -528,9 +596,13 @@ class EasyOpt_Unused_CSS {
                 }
                 // Elementor's per-post CSS printed inline: kept whole, as its
                 // post-N.css file is.
+                self::$strip_skipped = false;
                 $clean = false !== stripos( $link['style'], 'elementor-post-' ) || self::match_in_array( $easyopt_open, $passthrough_stylesheets )
                     ? self::passthrough_css( $easyopt_css )
                     : self::strip_unused( $easyopt_base, $easyopt_css );
+                if ( self::$strip_skipped ) {
+                    continue; // (2.9.1) Too big to process here: the block stays as it is.
+                }
                 $easyopt_satts = self::parse_atts( $link['style'] );
                 if ( ! empty( $easyopt_satts['media'] ) && 'all' !== strtolower( $easyopt_satts['media'] ) ) {
                     $clean = '@media ' . $easyopt_satts['media'] . '{' . $clean . '}';
@@ -572,6 +644,11 @@ class EasyOpt_Unused_CSS {
 
             $stylesheets_seen++;
 
+            $easyopt_skip_key = (string) wp_parse_url( $href_decoded, PHP_URL_PATH );
+            if ( $used_css_exists && isset( $easyopt_skip_known[ $easyopt_skip_key ] ) ) {
+                continue;
+            }
+
             // ── Used-CSS extraction (LOCAL files only, while building cache) ──
             if ( ! $used_css_exists ) {
 
@@ -581,9 +658,14 @@ class EasyOpt_Unused_CSS {
                     $raw_css = self::read_file( $file );
 
                     if ( '' !== $raw_css ) {
+                        self::$strip_skipped = false;
                         $clean = $is_passthrough
                             ? self::passthrough_css( $raw_css )
                             : self::strip_unused( $href_decoded, $raw_css );
+                        if ( self::$strip_skipped ) {
+                            $easyopt_skipped[ $easyopt_skip_key ] = 1;
+                            continue;
+                        }
 
                         // A large passthrough sheet inlined into <head> is a
                         // real LCP cost. Nothing is changed automatically —
@@ -618,9 +700,14 @@ class EasyOpt_Unused_CSS {
                     // still gets the chosen behaviour applied below.
                     $remote_css = self::fetch_external_css( $href_decoded );
                     if ( '' !== $remote_css ) {
+                        self::$strip_skipped = false;
                         $clean = $is_passthrough
                             ? self::passthrough_css( $remote_css )
                             : self::strip_unused( $href_decoded, $remote_css );
+                        if ( self::$strip_skipped ) {
+                            $easyopt_skipped[ $easyopt_skip_key ] = 1;
+                            continue;
+                        }
 
                         if ( ! empty( $atts['media'] ) && 'all' !== strtolower( $atts['media'] ) ) {
                             $clean = '@media ' . $atts['media'] . '{' . $clean . '}';
@@ -763,6 +850,15 @@ class EasyOpt_Unused_CSS {
                 // empties exactly those.
                 if ( $easyopt_fold ) {
                     self::write_file( self::inline_sidecar_path(), wp_json_encode( array_keys( $easyopt_folded ) ) );
+                }
+
+                // (2.9.1) The stylesheets this file does not cover.
+                self::save_skipped( $easyopt_skipped );
+
+                // (2.9.1) Stylesheets changed since the render, and this
+                // build met selectors its answer does not list: render again.
+                if ( $easyopt_recheck && self::$cloud_missing > 0 ) {
+                    EasyOpt_Cloud_CSS::want( self::$page_context, isset( $easyopt_req_url ) ? $easyopt_req_url : '', true );
                 }
             } else {
                 // Couldn't persist the file — fail safe, don't strip.
@@ -1598,7 +1694,7 @@ class EasyOpt_Unused_CSS {
             return false;
         }
         $base = preg_replace( '/-mobile$/', '', self::$page_context );
-        if ( 'front' === $base || 'home' === $base || 0 === strpos( $base, 'page-' ) ) {
+        if ( self::is_home_ctx( $base ) || 0 === strpos( $base, 'page-' ) ) {
             return false;
         }
         // (2.9.0) Cloud Remove: posts and products are per URL here.
@@ -2033,6 +2129,8 @@ class EasyOpt_Unused_CSS {
 
     private static function strip_unused( $stylesheet_url, $css ) {
 
+        self::$strip_skipped = false;
+
         // BOM removal.
         $css = preg_replace( '/^\xEF\xBB\xBF/', '', $css );
 
@@ -2083,7 +2181,9 @@ class EasyOpt_Unused_CSS {
         // tuned from real-world data.
         $easyopt_css_len    = strlen( $css );
         $easyopt_multiplier = (int) apply_filters( 'easyopt_used_css_memory_multiplier', 20 );
-        $easyopt_budget     = ( $mem_bytes > 0 ) ? (int) ( $mem_bytes * 0.5 ) : 67108864;
+        // (2.9.1) What is left of the limit, not half of it: the page and
+        // the other passes already hold part of it.
+        $easyopt_budget     = ( $mem_bytes > 0 ) ? (int) ( max( 0, $mem_bytes - memory_get_usage() ) * 0.8 ) : 67108864;
 
         if ( $mem_bytes > 0 && ( $easyopt_css_len * $easyopt_multiplier ) > $easyopt_budget ) {
             if ( class_exists( 'EasyOpt_Debug_Log' ) ) {
@@ -2098,7 +2198,11 @@ class EasyOpt_Unused_CSS {
             if ( false !== $original_memory && '' !== (string) $original_memory ) {
                 if ( function_exists( 'ini_set' ) ) { @ini_set( 'memory_limit', $original_memory ); }
             }
-            return $css;
+            // (2.9.1) Not returned whole: inlined into every page's <head>,
+            // a 4 MB sheet cost more than it saved. The caller leaves the
+            // stylesheet's own <link> alone instead.
+            self::$strip_skipped = true;
+            return '';
         }
 
         try {
@@ -2115,7 +2219,9 @@ class EasyOpt_Unused_CSS {
             if ( class_exists( 'EasyOpt_Debug_Log' ) ) {
                 EasyOpt_Debug_Log::warn( 'used-css', 'Stylesheet skipped (parse/strip failed): ' . $e->getMessage() );
             }
-            $result = $css;
+            // (2.9.1) The caller leaves the stylesheet's own <link> alone.
+            self::$strip_skipped = true;
+            $result              = '';
         }
 
         // Always restore the original memory limit. Previously the raised 512M
@@ -2690,6 +2796,8 @@ class EasyOpt_Unused_CSS {
             self::$page_context
         );
         $bare_context = preg_replace( '/-mobile$/', '', (string) self::$page_context );
+        // (2.9.1) 'front-de' is the front page too.
+        $bare_context = self::is_home_ctx( $bare_context ) ? substr( $bare_context, 0, strpos( $bare_context . '-', '-' ) ) : $bare_context;
         if ( in_array( $bare_context, $never_defer, true ) ) {
             return false;
         }
@@ -2820,12 +2928,16 @@ class EasyOpt_Unused_CSS {
                 if ( $easyopt_f & 1 ) {
                     return true;
                 }
-                if ( ! self::$cloud_shared ) {
+                if ( ! self::$cloud_shared && ! self::has_cloud_new_token( $selector ) ) {
                     // (2.9.0) The render saw it unmatched. Only a built-in
                     // state class (a menu opened, a slider started) can
                     // still make it apply, and only on markup this page has.
+                    // (2.9.1) Markup added since the render (has_cloud_new_token)
+                    // goes on to the page's own tokens below.
                     return self::builtin_rescue( $selector );
                 }
+            } else {
+                ++self::$cloud_missing;
             }
         }
 
@@ -2893,7 +3005,7 @@ class EasyOpt_Unused_CSS {
      * posts, attachment pages, or date and author archives. In Remove mode
      * only single URLs are rendered (front page, blog page, each page, post
      * and product); shared contexts (archives, and posts on a big blog) use
-     * the local engine.
+     * the local engine. (2.9.1) Unless "One CSS per post type" is on.
      */
     private static function cloud_scope( $context ) {
         $base = (string) preg_replace( '/-mobile$/', '', (string) $context );
@@ -2908,11 +3020,20 @@ class EasyOpt_Unused_CSS {
         if ( $id && '' !== (string) get_post_field( 'post_password', $id ) ) {
             return false;
         }
-        if ( 'remove' === EasyOpt_Cloud_CSS::mode() ) {
-            return in_array( $base, array( 'front', 'home' ), true )
+        // (2.9.1) With "One CSS per post type" on, Remove renders shared
+        // contexts too, like Critical: one render per type, plus a few more
+        // for pages with markup it did not show (want_extra()).
+        if ( 'remove' === EasyOpt_Cloud_CSS::mode() && ! self::remove_shares() ) {
+            return self::is_home_ctx( $base )
                 || (bool) preg_match( '/-\d+$/', $base );
         }
         return true;
+    }
+
+    /** (2.9.1) Smart CSS Remove shares one render per type ("One CSS per post type", default on). */
+    private static function remove_shares() {
+        return ! class_exists( 'EasyOpt_Config' )
+            || (int) EasyOpt_Config::get( 'unused_css_post_types_only', 1 );
     }
 
     /**
@@ -2920,13 +3041,17 @@ class EasyOpt_Unused_CSS {
      * Critical CSS always shares. Remove renders each URL, so post types are
      * per URL (posts too, unless the site has more than 500), while archives
      * and attachments stay shared and use the local engine. Without Cloud the
-     * setting decides.
+     * setting decides. (2.9.1) Remove follows the setting too: on (the
+     * default), each post type shares one render; off, the 2.9.0 rule.
      *
      * @param string $what 'terms' (categories, tags, taxonomies) or a post type.
      */
     public static function shared_type( $what ) {
         if ( class_exists( 'EasyOpt_Cloud_CSS' ) && EasyOpt_Cloud_CSS::enabled() ) {
             if ( 'critical' === EasyOpt_Cloud_CSS::mode() || 'terms' === $what || 'attachment' === $what ) {
+                return true;
+            }
+            if ( self::remove_shares() ) {
                 return true;
             }
             return 'post' === $what && self::big_blog();
@@ -3070,7 +3195,10 @@ class EasyOpt_Unused_CSS {
             return '';
         }
 
-        $key    = 'easyopt_rcss_' . md5( $url );
+        // (2.9.1) The generation in the name lets a Used CSS clear drop
+        // every stored copy without flushing the object cache's whole
+        // transient group (every plugin's transients, on Redis/Memcached).
+        $key    = 'easyopt_rcss_' . md5( (int) get_option( 'easyopt_rcss_gen', 0 ) . '|' . $url );
         $cached = get_transient( $key );
         if ( false !== $cached ) {
             return (string) $cached;
@@ -3397,6 +3525,7 @@ class EasyOpt_Unused_CSS {
             return; // filter can disable the negative cache entirely.
         }
         set_transient( self::rucss_fail_key(), 1, $ttl );
+        do_action( 'easyopt_track_error', 'EO_USED_CSS_BUILD' ); // (2.9.1) S1
     }
 
     /**
@@ -3722,11 +3851,11 @@ class EasyOpt_Unused_CSS {
             }
             wp_cache_delete( 'notoptions', 'options' );
         }
-        if ( function_exists( 'wp_using_ext_object_cache' ) && wp_using_ext_object_cache()
-            && function_exists( 'wp_cache_flush_group' ) ) {
-            wp_cache_flush_group( 'transient' );
-            wp_cache_flush_group( 'transient_timeout' );
-        }
+        // (2.9.1) With an external object cache the copies have no rows:
+        // a new generation makes every old name unreachable, and they expire
+        // on their own. Flushing the 'transient' groups emptied every other
+        // plugin's transients (WooCommerce's included) on each clear.
+        update_option( 'easyopt_rcss_gen', (int) get_option( 'easyopt_rcss_gen', 0 ) + 1, false );
     }
 
     /**
@@ -3844,21 +3973,234 @@ class EasyOpt_Unused_CSS {
             return;
         }
 
+        // (2.9.1) The front page and blog index have one context per language.
+        $types = array_merge( array( $type ), self::lang_contexts( $type, (int) $post_id ) );
+
         // (2.9.0) A page with its own Cloud CSS context has new content: render
         // it again. A shared post-type context is not re-rendered for every
         // post saved — its pages' own classes cover new content.
-        if ( class_exists( 'EasyOpt_Cloud_CSS' ) && preg_match( '/^(front|home|page-\d+)$|-\d+$/', $type ) ) {
-            EasyOpt_Cloud_CSS::forget( $type );
+        // (2.9.1) Not for revisions, autosaves or types nobody can view, nor
+        // while Smart CSS is off. The answer is kept until the new render
+        // lands: a bulk edit of 1,500 products deleted 1,500 answers, and
+        // past the month's allowance those pages lost Smart CSS.
+        if ( class_exists( 'EasyOpt_Cloud_CSS' ) && EasyOpt_Cloud_CSS::enabled()
+            && ! wp_is_post_revision( $post_id ) && ! wp_is_post_autosave( $post_id )
+            && is_post_type_viewable( (string) get_post_type( $post_id ) ) ) {
+            foreach ( $types as $easyopt_t ) {
+                if ( self::is_home_ctx( $easyopt_t ) || preg_match( '/^page-\d+$|-\d+$/', $easyopt_t ) ) {
+                    EasyOpt_Cloud_CSS::refresh( $easyopt_t );
+                }
+            }
         }
 
         $dir = trailingslashit( WP_CONTENT_DIR ) . 'cache/easyopt/css/';
 
         // Clear both desktop and mobile variants (+ file-mode served sidecars).
-        foreach ( self::used_css_filenames( $type ) as $filename ) {
-            $file = $dir . $filename;
-            if ( is_file( $file ) ) {
-                @unlink( $file );
+        foreach ( $types as $easyopt_t ) {
+            foreach ( self::used_css_filenames( $easyopt_t ) as $filename ) {
+                $file = $dir . $filename;
+                if ( is_file( $file ) ) {
+                    @unlink( $file );
+                }
             }
+        }
+    }
+
+    /* ───────────────────────────────────────────────
+     *  (2.9.1) Languages (WPML, Polylang)
+     * ─────────────────────────────────────────────── */
+
+    /** 'front' or 'home', with or without a language suffix. */
+    private static function is_home_ctx( $base ) {
+        return 'front' === $base || 'home' === $base
+            || (bool) preg_match( '/^(front|home)-[a-z][a-z_-]*$/', (string) $base );
+    }
+
+    /** '-<code>' for a language other than the default (the post's, else the request's), else ''. */
+    private static function lang_suffix( $post_id = 0 ) {
+        $lang    = '';
+        $default = '';
+        if ( function_exists( 'pll_current_language' ) && function_exists( 'pll_default_language' ) ) {
+            $lang    = ( $post_id > 0 && function_exists( 'pll_get_post_language' ) )
+                ? (string) pll_get_post_language( $post_id )
+                : (string) pll_current_language();
+            $default = (string) pll_default_language();
+        } elseif ( defined( 'ICL_SITEPRESS_VERSION' ) ) {
+            $d       = $post_id > 0 ? apply_filters( 'wpml_post_language_details', null, $post_id ) : null;
+            $lang    = is_array( $d ) && ! empty( $d['language_code'] )
+                ? (string) $d['language_code']
+                : (string) apply_filters( 'wpml_current_language', '' );
+            $default = (string) apply_filters( 'wpml_default_language', '' );
+        }
+        $lang = sanitize_key( $lang );
+        return ( '' !== $lang && sanitize_key( $default ) !== $lang && preg_match( '/^[a-z][a-z_-]*$/', $lang ) ) ? '-' . $lang : '';
+    }
+
+    /** @return string[] Codes of the languages other than the default. */
+    private static function other_languages() {
+        $all     = array();
+        $default = '';
+        if ( function_exists( 'pll_languages_list' ) && function_exists( 'pll_default_language' ) ) {
+            $all     = (array) pll_languages_list( array( 'fields' => 'slug' ) );
+            $default = (string) pll_default_language();
+        } elseif ( defined( 'ICL_SITEPRESS_VERSION' ) ) {
+            $all     = array_keys( (array) apply_filters( 'wpml_active_languages', null, array( 'skip_missing' => 0 ) ) );
+            $default = (string) apply_filters( 'wpml_default_language', '' );
+        }
+        $out = array();
+        foreach ( $all as $l ) {
+            $l = sanitize_key( (string) $l );
+            if ( '' !== $l && sanitize_key( $default ) !== $l && preg_match( '/^[a-z][a-z_-]*$/', $l ) ) {
+                $out[] = $l;
+            }
+        }
+        return $out;
+    }
+
+    /** A page's translation in one language (0 when none). */
+    private static function translated_page( $id, $lang ) {
+        if ( $id <= 0 ) {
+            return 0;
+        }
+        if ( function_exists( 'pll_get_post' ) ) {
+            return (int) pll_get_post( $id, $lang );
+        }
+        if ( defined( 'ICL_SITEPRESS_VERSION' ) ) {
+            return (int) apply_filters( 'wpml_object_id', $id, 'page', false, $lang );
+        }
+        return 0;
+    }
+
+    /**
+     * The language contexts a saved post reaches: every language's front
+     * page (or blog index) when it is the default one, else the one language
+     * whose front page (or blog index) it is.
+     *
+     * @return string[]
+     */
+    private static function lang_contexts( $type, $post_id ) {
+        $langs = self::other_languages();
+        if ( ! $langs ) {
+            return array();
+        }
+        $out = array();
+        if ( 'front' === $type || 'home' === $type ) {
+            foreach ( $langs as $l ) {
+                $out[] = $type . '-' . $l;
+            }
+            return $out;
+        }
+        if ( $post_id <= 0 || 'page' !== get_post_type( $post_id ) ) {
+            return array();
+        }
+        foreach ( array( 'front' => 'page_on_front', 'home' => 'page_for_posts' ) as $base => $opt ) {
+            foreach ( $langs as $l ) {
+                if ( $post_id === self::translated_page( (int) get_option( $opt ), $l ) ) {
+                    $out[] = $base . '-' . $l;
+                }
+            }
+        }
+        return $out;
+    }
+
+    /* ───────────────────────────────────────────────
+     *  (2.9.1) Smart CSS: markup the render never saw
+     * ─────────────────────────────────────────────── */
+
+    /**
+     * Classes and ids on this page that a stylesheet has rules for and the
+     * render's answer never showed.
+     *
+     * @return array Empty, or {classes:map, ids:map}.
+     */
+    private static function cloud_new_tokens( $html_clean ) {
+        $ans = EasyOpt_Cloud_CSS::answer( self::$page_context );
+        if ( null === $ans ) {
+            return array();
+        }
+        $uni = self::load_selector_universe( self::base_type_of( self::$page_context ) );
+        if ( ! $uni['known'] ) {
+            return array();
+        }
+        $scan = self::scan_page_selectors( $html_clean );
+        $out  = array(
+            'classes' => array_intersect_key( array_diff_key( $scan['classes'], (array) $ans['c'] ), $uni['classes'] ),
+            'ids'     => array_intersect_key( array_diff_key( $scan['ids'], (array) $ans['i'] ), $uni['ids'] ),
+        );
+        return ( $out['classes'] || $out['ids'] ) ? $out : array();
+    }
+
+    private static function has_cloud_new_token( $selector ) {
+        if ( ! self::$cloud_new ) {
+            return false;
+        }
+        foreach ( array( 'classes', 'ids' ) as $t ) {
+            foreach ( (array) ( $selector[ $t ] ?? array() ) as $n ) {
+                if ( isset( self::$cloud_new[ $t ][ $n ] ) ) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static function cloud_new_path() {
+        return self::$cache_dir . self::base_type_of( self::$page_context ) . '.cloud-new.json';
+    }
+
+    /** The new tokens a render was already asked for. */
+    private static function load_cloud_new() {
+        $out  = array( 'classes' => array(), 'ids' => array() );
+        $data = json_decode( self::read_file( self::cloud_new_path() ), true );
+        foreach ( array( 'classes', 'ids' ) as $k ) {
+            if ( is_array( $data ) && isset( $data[ $k ] ) && is_array( $data[ $k ] ) ) {
+                $out[ $k ] = array_fill_keys( array_map( 'strval', $data[ $k ] ), 1 );
+            }
+        }
+        return $out;
+    }
+
+    private static function save_cloud_new( array $sets ) {
+        self::write_file( self::cloud_new_path(), wp_json_encode( array(
+            'classes' => array_slice( array_keys( $sets['classes'] ), 0, 2000 ),
+            'ids'     => array_slice( array_keys( $sets['ids'] ), 0, 2000 ),
+        ) ) );
+    }
+
+    /**
+     * (2.9.1) A shared type's main render landed again (monthly, or asked
+     * afresh) and its extra renders were dropped: its pages may ask again.
+     * A per-URL record is kept: a class a script removes again would ask for
+     * a new render on every visit.
+     */
+    public static function forget_cloud_new( $base ) {
+        $base = sanitize_file_name( (string) preg_replace( '/-mobile$/', '', (string) $base ) );
+        if ( '' === $base || self::is_home_ctx( $base ) || preg_match( '/^page-\d+$|-\d+$/', $base ) ) {
+            return;
+        }
+        $f = trailingslashit( WP_CONTENT_DIR ) . 'cache/easyopt/css/' . $base . '.cloud-new.json';
+        if ( is_file( $f ) ) {
+            @unlink( $f ); // phpcs:ignore
+        }
+    }
+
+    /* (2.9.1) Stylesheets a build skipped (too big for the memory left). */
+
+    private static function skipped_path() {
+        return self::$cache_dir . self::$page_context . '.skipped.json';
+    }
+
+    private static function load_skipped() {
+        $data = json_decode( self::read_file( self::skipped_path() ), true );
+        return is_array( $data ) ? array_fill_keys( array_map( 'strval', $data ), 1 ) : array();
+    }
+
+    private static function save_skipped( array $skipped ) {
+        $path = self::skipped_path();
+        if ( $skipped ) {
+            self::write_file( $path, wp_json_encode( array_keys( $skipped ) ) );
+        } elseif ( is_file( $path ) ) {
+            @unlink( $path ); // phpcs:ignore
         }
     }
 

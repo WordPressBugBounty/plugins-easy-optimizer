@@ -3,7 +3,7 @@
  * Plugin Name: Easy Optimizer – Speed, Cache & Core Web Vitals for PageSpeed
  * Plugin URI:  https://fluxpress.io
  * Description: Page cache, lazy load, used CSS, delay JS, font optimization, image CDN, LCP preload and more — everything you need to ace Core Web Vitals, in one plugin.
- * Version:     2.9.0
+ * Version:     2.9.1
  * Author:      FluxPress
  * Author URI:  https://fluxpress.io
  * Text Domain: easy-optimizer
@@ -24,7 +24,7 @@ if ( ! defined( 'EASYOPT_PLUGIN_FILE' ) ) {
     define( 'EASYOPT_PLUGIN_FILE', __FILE__ );
 }
 if ( ! defined( 'EASYOPT_VERSION' ) ) {
-    define( 'EASYOPT_VERSION', '2.9.0' );
+    define( 'EASYOPT_VERSION', '2.9.1' );
 }
 if ( ! defined( 'EASYOPT_CSS_LOGIC_VERSION' ) ) {
     // (2.5.0 / A2) Last plugin version in which the Used-CSS strip/keep/
@@ -41,7 +41,11 @@ if ( ! defined( 'EASYOPT_CSS_LOGIC_VERSION' ) ) {
     // files are missing rules and must be rebuilt.
     // (2.8.1) Unreferenced @keyframes are pruned at build time; existing
     // .used.css files still carry them until rebuilt.
-    define( 'EASYOPT_CSS_LOGIC_VERSION', '2.8.1' );
+    // (2.9.1) Smart CSS Remove shares one render per post type and takes the
+    // rules for markup added after a render from the page itself: rebuild
+    // every .used.css once on update. Smart CSS answers already
+    // received are kept, so this spends no monthly pages.
+    define( 'EASYOPT_CSS_LOGIC_VERSION', '2.9.1' );
 }
 if ( ! defined( 'EASYOPT_DIR' ) ) {
     define( 'EASYOPT_DIR', plugin_dir_path( EASYOPT_PLUGIN_FILE ) );
@@ -1546,6 +1550,7 @@ final class Easy_Optimizer {
             if ( class_exists( 'EasyOpt_Debug_Log' ) ) {
                 EasyOpt_Debug_Log::warn( 'buffer', $class . ' skipped (error): ' . $e->getMessage() );
             }
+            $this->note_lost_pass( $class, 'error' );
             return $buffer;
         }
 
@@ -1578,6 +1583,9 @@ final class Easy_Optimizer {
      */
     private function validated_buffer( $out, $buffer, $who ) {
         if ( ! is_string( $out ) || '' === $out ) {
+            // (2.9.1) Dropped without a trace before: the page was cached
+            // without this module and nobody could tell which one, or where.
+            $this->note_lost_pass( $who, 'empty' );
             return $buffer;
         }
         if ( false !== stripos( $buffer, '</html>' )
@@ -1589,9 +1597,36 @@ final class Easy_Optimizer {
                     $who . ' output lost the document skeleton (likely PCRE failure: ' . $pcre . ') — pass discarded, page served unmodified by this module.'
                 );
             }
+            $this->note_lost_pass( $who, 'skeleton' );
             return $buffer;
         }
         return $out;
+    }
+
+    /**
+     * (2.9.1) The last 20 passes thrown away, with the module and the page,
+     * in a small option that is not autoloaded (easyopt_lost_passes). The
+     * same module on the same page is written once per ten minutes.
+     *
+     * @param string $who Module name.
+     * @param string $why 'empty', 'skeleton' or 'error'.
+     */
+    private function note_lost_pass( $who, $why ) {
+        $uri = isset( $_SERVER['REQUEST_URI'] ) ? substr( (string) wp_unslash( $_SERVER['REQUEST_URI'] ), 0, 300 ) : '/'; // phpcs:ignore WordPress.Security.ValidatedSanitizedInput
+        $url = esc_url_raw( home_url( '/' . ltrim( $uri, '/' ) ) );
+        $log = get_option( 'easyopt_lost_passes' );
+        $log = is_array( $log ) ? $log : array();
+        foreach ( $log as $e ) {
+            if ( is_array( $e ) && ( $e['who'] ?? '' ) === (string) $who && ( $e['url'] ?? '' ) === $url
+                && (int) ( $e['at'] ?? 0 ) > time() - 10 * MINUTE_IN_SECONDS ) {
+                return;
+            }
+        }
+        if ( 'empty' === $why && class_exists( 'EasyOpt_Debug_Log' ) ) {
+            EasyOpt_Debug_Log::warn( 'buffer', $who . ' returned nothing — pass discarded, page served unmodified by this module.' );
+        }
+        array_unshift( $log, array( 'who' => (string) $who, 'why' => (string) $why, 'url' => $url, 'at' => time() ) );
+        update_option( 'easyopt_lost_passes', array_slice( $log, 0, 20 ), false );
     }
 
     /**
@@ -1792,6 +1827,10 @@ function easyopt_finalize_install() {
     if ( method_exists( 'EasyOpt_Config', 'migrate_split_settings' ) ) {
         EasyOpt_Config::migrate_split_settings();
     }
+    // (2.9.1) Smart CSS Remove sites start on one render per post type.
+    if ( method_exists( 'EasyOpt_Config', 'migrate_remove_post_types' ) ) {
+        EasyOpt_Config::migrate_remove_post_types( $stored );
+    }
 
     // (2.8.2) The v2.5 FluxCDN and the Free Plan's token connection are gone.
     easyopt_retire_legacy_cdn();
@@ -1927,6 +1966,17 @@ function easyopt_finalize_install() {
         // (the prior version's key is removed at the stamp above), autoload off.
         && add_option( 'easyopt_preload_restarted_' . EASYOPT_VERSION, time(), '', false ) ) {
         EasyOpt_Cache::clear_all();
+    }
+
+    // (2.9.1) This update emptied the LCP table (EasyOpt_LCP::maybe_install_table()).
+    // Cached pages still carry the old preloads and, being measured, no beacon,
+    // so they would never re-measure. Clear them once, also when warm-up is
+    // off; a second clear_all() in the same request is a no-op.
+    if ( get_option( 'easyopt_lcp_reset_purge' ) ) {
+        delete_option( 'easyopt_lcp_reset_purge' );
+        if ( class_exists( 'EasyOpt_Cache' ) ) {
+            EasyOpt_Cache::clear_all();
+        }
     }
 }
 add_action( 'easyopt_finalize_install', 'easyopt_finalize_install' );

@@ -109,7 +109,9 @@ class EasyOpt_Delay_JS {
         // loaders. Two copies of the delay bootstrap means listeners bound
         // twice and delayed scripts potentially executed twice.
         if ( false === stripos( $html, 'id="easyopt-delay-js"' ) ) {
-            $loader = '<script type="text/javascript" id="easyopt-delay-js" src="' . esc_url( EASYOPT_URL . 'assets/easyopt-delay.min.js' ) . '"></script>';
+            // (2.9.1) Versioned: 2.9.1 changed the loader, and browsers and
+            // the CDN kept the old copy under the bare URL.
+            $loader = '<script type="text/javascript" id="easyopt-delay-js" src="' . esc_url( EASYOPT_URL . 'assets/easyopt-delay.min.js?ver=' . EASYOPT_VERSION ) . '"></script>';
             $pos    = strripos( $html, '</body>' );
             if ( false !== $pos ) {
                 $html = substr( $html, 0, $pos ) . $loader . substr( $html, $pos );

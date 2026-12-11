@@ -170,6 +170,11 @@ class EasyOpt_Debug_Log {
      */
     public static function error( $subsystem, $message ) {
         self::write( 'error', $subsystem, $message );
+        // (2.9.1) Every error-level line is also a usage-data error code
+        // (EO_CACHE, EO_HTACCESS, EO_DROPIN…), once a day per code, and only
+        // when the owner opted in to usage data (audit S1). The message is
+        // not sent: it can hold paths.
+        do_action( 'easyopt_track_error', 'EO_' . strtoupper( preg_replace( '/[^a-z0-9]+/i', '_', (string) $subsystem ) ) );
     }
 
     /**

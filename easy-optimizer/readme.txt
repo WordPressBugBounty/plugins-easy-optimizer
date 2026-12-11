@@ -5,7 +5,7 @@ Tags: speed, cache, core web vitals, pagespeed, lazy load
 Requires at least: 6.4
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 2.9.0
+Stable tag: 2.9.1
 License: GNU General Public License v2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -207,7 +207,7 @@ Export settings as JSON from the Settings tab, then import on the destination si
 Editing content clears only the affected URLs — the post or product itself plus its archives, author, date and taxonomy pages (with pagination) — instead of wiping the whole cache, and changing a slug also clears the old URL. Comment and term edits trigger the same targeted, lightweight clears.
 
 = Does Easy Optimizer collect any data? Is it privacy-friendly? =
-The usage analytics are opt-in and off by default. When enabled they send only technical, non-personal data (plugin/WordPress/PHP versions, theme, locale, host flags and your site URL) — never your email, visitor IPs, user data or page content. With analytics left off, nothing is sent anywhere. Real-visitor tracking in Speed Insights (Easy Optimizer Pro) is also off until you switch it on; it uses no cookies, keeps no IP addresses and skips logged-in users. See the Privacy and External Services sections for the full list.
+The usage analytics are opt-in and off by default. When enabled they send only technical, non-personal data (plugin/WordPress/PHP versions, server and host type, whether WooCommerce is active, which Easy Optimizer settings are on, error codes, and your site URL) — never your email, visitor IPs, user data or page content. With analytics left off, nothing is sent anywhere. Real-visitor tracking in Speed Insights (Easy Optimizer Pro) is also off until you switch it on; it uses no cookies, keeps no IP addresses and skips logged-in users. See the Privacy and External Services sections for the full list.
 
 = What is Speed Insights? =
 A page under Easy Optimizer that keeps your PageSpeed results. Free sites see their latest test and what to fix next. With Easy Optimizer Pro, your home page and up to 4 more pages are tested on phone and desktop every week (the home page daily if you like), the history is kept for 12 months, and you get an email when the phone score drops, with the plugin or theme update that came just before it. Pro can also measure real visitors (optional), and a Speed column in Posts, Pages and Products tests any page in one click.
@@ -230,13 +230,13 @@ The plugin also fires events you can listen to: `easyopt_cache_cleared_all`, `ea
 
 Each service below is optional and used only for the feature noted.
 
-* Easy Optimizer Pro (optional, paid, 14-day trial) — while connected, the public addresses of your images, CSS, JavaScript and font files are rewritten to cdn.fluxpress.io, which fetches them from your site, converts and resizes images, and serves them from a global network (hosted on bunny.net). The plugin contacts fluxpress.io with your license key and site URL on connect and about hourly, and during a trial with your mobile PageSpeed score before and after Pro. Originals are never uploaded. [Terms & Privacy](https://fluxpress.io/privacy)
+* Easy Optimizer Pro (optional, paid, 14-day trial) — while connected, the public addresses of your images, CSS, JavaScript and font files are rewritten to cdn.fluxpress.io, which fetches them from your site, converts and resizes images, and serves them from a global network (hosted on bunny.net). The plugin contacts fluxpress.io with your license key and site URL on connect and about hourly, and during a trial with your mobile PageSpeed score before and after Pro. When you press Disconnect, the reason you pick, if any, is sent with it. Originals are never uploaded. [Terms & Privacy](https://fluxpress.io/privacy)
 * Easy Optimizer Pro Smart CSS (optional, Pro) — the plugin sends fluxpress.io the public address of each page to optimize. FluxPress opens the page in a browser (hosted on bunny.net) as a logged-out visitor, scrolls and clicks it, and returns which CSS rules, fonts and characters the page uses. [Terms & Privacy](https://fluxpress.io/privacy)
 * Freemius checkout (optional) — pressing Try Pro free or Buy loads the Freemius checkout from checkout.freemius.com, where the trial or purchase is made. After a trial starts, the plugin sends fluxpress.io the Freemius user ID, license ID and email from the checkout, with your site URL, so the site connects itself. [Terms](https://freemius.com/terms/) · [Privacy](https://freemius.com/privacy/)
 * FluxPress PageSpeed proxy — the default speed test; sends the public address of the page being tested (the home page, or a page from the Speed column) so no Google API key is needed. [Terms & Privacy](https://fluxpress.io/privacy)
 * Google PageSpeed Insights — if you use your own API key, the public address of the page being tested is sent to Google. [Terms](https://developers.google.com/terms) · [Privacy](https://policies.google.com/privacy)
 * Cloudflare API — if connected, purges your edge cache when the page cache clears; sends only the URLs and zone ID. [Terms](https://www.cloudflare.com/website-terms/) · [Privacy](https://www.cloudflare.com/privacypolicy/)
-* FluxPress usage analytics — opt-in, off by default; non-personal data only (versions, theme, host, site URL). [Terms & Privacy](https://fluxpress.io/privacy)
+* FluxPress usage analytics — opt-in, off by default; non-personal data only (versions, host, settings in use, error codes, when Safe Mode is used and which preset it replaced, your Debug Issues answer, your reason when you deactivate or disconnect Pro and give one, site URL). [Terms & Privacy](https://fluxpress.io/privacy)
 * Easy Optimizer Pro Speed Insights (optional, Pro) — while Pro is connected, the plugin sends fluxpress.io the public addresses of the pages you chose to test, your alert settings and alert email, and a list of changes on the site (plugins and themes activated, deactivated or updated, WordPress updates, Easy Optimizer settings changed), about hourly and two minutes after a change. FluxPress tests those pages with Google PageSpeed Insights and emails you when a score drops. Testing a page from the posts list without Pro uses the FluxPress PageSpeed proxy above. [Terms & Privacy](https://fluxpress.io/privacy)
 * Easy Optimizer real-visitor tracking (optional, Pro, off by default) — when you switch it on, 1 in 4 page views by visitors who are not logged in load a small script that sends the page's path (without the query string), phone or desktop, and its loading, responsiveness and stability times to the FluxPress collector (hosted on bunny.net). The visitor's country is read from the request at the network edge; the IP address is not stored. No cookies or browser storage are used. [Terms & Privacy](https://fluxpress.io/privacy)
 
@@ -266,6 +266,59 @@ The real-visitor script includes Google's web-vitals library (version 6.2.3, Apa
 14. Lighthouse Fixes — ten accessibility and two SEO toggles, each named after the Lighthouse audit it fixes.
 
 == Changelog ==
+
+= 2.9.1 =
+* New: Smart CSS Remove renders one page per post type, like Critical CSS, with "One render per post type" on (the default): all posts share one render, all products another, all categories another, plus up to three more per type when a page shows markup the first render didn't. A store with 2,000 products needs a handful of renders a month instead of 2,000. Pages still get one render each. Turn it off to render every post and product on its own.
+* Fixed: with Easy Optimizer Pro images on, an inline background written as a shorthand (`background: #000 url(…) center / cover`) lost both its image and its color, and a gradient before the image was dropped. Only the image address changes now.
+* Fixed: every full cache clear deleted what visitors' browsers had reported (classes that scripts add, fonts on the first screen), so menus, sliders and popups could lose their styling until visitors reported them again. They are kept now.
+* Fixed: with Smart CSS set to Remove, markup added after a page was rendered (a sale badge, an out-of-stock notice, a Customizer change) had no styles until the next render. Its rules now come from the page's own markup, and the page is rendered again.
+* Fixed: saving a page or product deleted its Smart CSS render, so a bulk edit could use up the month's renders and leave the pages after that without Smart CSS. The render is now kept until the new one is back, and revisions, autosaves and post types nobody can view no longer count.
+* Fixed: a plugin or theme update made every page render again, and count toward the month, even when only file dates had changed. A page now renders again only when its CSS has rules the render hasn't seen.
+* Fixed: Smart CSS sent more requests than the service accepts in an hour, and past that, pages were marked failed for a day. It now waits 15 minutes instead. Two checks running at once could also send the same page twice, and a page asked for during a check could be forgotten.
+* Fixed: a render that came back with no CSS was asked for again, and counted, on every cache cycle. It now counts as a failed render, and the page uses Delay for a day.
+* New: the Smart CSS line on the CSS tab shows how many pages couldn't be rendered, and why.
+* Fixed: Disconnect kept the Smart CSS renders, so reconnecting months later built pages from old renders.
+* Changed: when an Easy Optimizer Pro trial ends unpaid, the settings that connecting switched on (Delay JavaScript with jQuery, Remove Unused CSS…) go back to what they were, as Disconnect does, unless you changed them since.
+* Fixed: a site whose address is no longer on its Pro account, or whose account is gone, kept printing CDN addresses that the CDN refuses.
+* Fixed: a Pro trial is checked a minute after it ends, not up to an hour later.
+* Fixed: when the CDN check went back and forth, each change emptied the page cache, and a store's preload started over every 30 to 45 minutes. The CDN now comes back after two good checks in a row, and these changes empty the cache at most once every six hours.
+* Fixed: deleting one post or product emptied the whole page cache and stopped the preload. Only that page and the pages that list it are cleared now. The `easyopt_clear_all_on_post_delete` filter brings back the full clear.
+* Fixed: while you edited page builder templates, the cache was emptied once a minute. It is now emptied once, a minute after the last save.
+* Fixed: the first visitor to an uncached page could wait about a second more while the preload started. The preload now starts after the page is sent, or within a minute. Same for image uploads.
+* Fixed: with WPML or Polylang set to show the language in the address or domain, the language cookies turned off fast serving through .htaccess, and the preload cached a copy that cookie visitors never got.
+* Fixed: with WPML or Polylang, all languages shared one Used CSS for the front page and blog page, so one language could miss another's rules, right-to-left ones included. Each language has its own now.
+* Fixed: on sites installed in a subfolder, fonts and files served from the CDN had the folder twice in their address and failed to load.
+* Fixed: Easy Optimizer Pro images gave a srcset to images that a lazy-load script loads later, so the browser loaded them at once, at full width.
+* Fixed: with a low memory limit, a stylesheet too big to process was put whole into the head of every page. It now loads as a normal stylesheet.
+* Fixed: with Delay JavaScript on, the image preloaded as the page's largest element (LCP) could be one that only appears once scripts run, after a mouse move or after the page has loaded, such as a slider image. PageSpeed never sees those, so the real largest element, often the logo, was left slow. Only what shows before held-back scripts and stylesheets run counts now.
+* Fixed: a largest element under 10,000 square pixels, such as a header logo, was never recorded, so the page stayed unmeasured and the measuring script loaded on every visit.
+* Changed: after this update every page measures its largest element again, once, and the page cache is emptied once so pages get the new preloads.
+* Changed: after this update every page's Used CSS is rebuilt once. Smart CSS keeps the renders it already has, so this uses none of your monthly pages.
+* Changed: sites on Smart CSS Remove that had "One CSS per post type" turned off get "One render per post type" turned on, once, with this update. It is the same setting, so local Used CSS shares per post type too. Turn it off again under CSS → Optimize CSS Delivery if every post needs its own render.
+* Fixed: PageSpeed's "Unused preconnect" and "More than 4 preconnect connections". Preconnects are now added only for hosts the page loads from while it first renders, not for scripts Delay JavaScript holds back, video placeholders, lazy images or lazy iframes, and the page gets at most 4 in all, its theme's own included (the `easyopt_preconnect_max` filter now counts those too). The Delay JavaScript loader no longer adds any.
+* Fixed: clearing Used CSS emptied every plugin's transients on sites with Redis or Memcached.
+* Fixed: while the speed service was slow, the dashboard's Speed Insights card could tie up several PHP workers.
+* Changed: real-visitor tracking (Pro) now waits for statistics consent when a cookie banner that uses the WP Consent API is active, and skips search result pages.
+* Fixed: real-visitor tracking emptied the page cache when its collector address changed or when it was switched off. Only switching it on does that now.
+* Fixed: on hosts with WP-Cron turned off, Easy Optimizer pages ran the Pro status check every 10 minutes and could take up to 10 seconds to open.
+* Fixed: "Test speed" on many posts waited 15 seconds for each one while the speed service was down. It now stops at the first failure. A free test whose request died no longer shows "Testing" forever.
+* Changed: the Speed column is narrower, so titles keep their room next to SEO plugins' columns. Scores stay on one line, and the actions are small icon buttons, with their names shown on hover and read out by screen readers. "Tests left today" shows once, above the list.
+* Changed: the Speed column starts hidden on Posts, where most rows would be empty. Turn it on in Screen Options. Pages and Products still show it, and a choice you already saved in Screen Options is kept.
+* Changed: the Speed Insights script and styles are minified (about 107 KB down to 82 KB).
+* Fixed: with Easy Optimizer Pro images on, an image printed without a width (often the logo) was offered at sizes up to 2560 px even when the file is smaller, so one small file had up to five CDN addresses, each loaded separately. Easy Optimizer now reads the file's real width first: a logo smaller than 480 px gets one address, and larger images stop at their own width.
+* Fixed: the Smart CSS list kept failed pages forever and was rewritten in full for each new page. Failed pages are dropped after a day and don't count toward the 3,000-page limit.
+* Fixed: one network error marked your own PageSpeed API key as invalid until you changed it.
+* Fixed: speed tests with your own API key ignored `WP_HTTP_BLOCK_EXTERNAL`, proxy settings and HTTP filters.
+* Fixed: "Optimize" on a large Media Library could time out. Images are now queued 200 at a time.
+* Fixed: on WooCommerce themes that print the mini cart without cart fragments, a shopper's cart could be saved into the cached page. Pages built for a shopper with items in the cart are no longer cached.
+* Fixed: an optimization step that failed on a page was dropped without a trace. The last 20 are kept, with the page, for support.
+* Fixed: starting the free trial could run past a 60-second proxy limit and show an error although the trial had started. Connecting is now its own request.
+* Fixed: on large stores the dashboard counted every cache file once a minute. The count now stops after 2 seconds.
+* New: Disconnect in the Pro panels asks why you are leaving (optional, one click to skip).
+* New: when Pro connects, the service checks that the site really runs Easy Optimizer before it counts the trial for that address, so a stranger can't use up your site's free trial.
+* Fixed: the deactivation reason was lost on slow hosts, and bulk Deactivate never asked for one. The reason now travels with the deactivation itself.
+* Fixed: with usage data on, uninstall reports carried no plugin version, and errors were never reported. Error codes are now sent once a day per code, in the background, never with paths or page content.
+* Changed: usage data (opt-in only) now includes whether the main 2.9 features are on, the Smart CSS and Used CSS modes, which preset Safe Mode replaced, and the answer to Debug Issues' "Did that fix the problem?". The readme lists exactly what is sent.
 
 = 2.9.0 =
 * New: Speed Insights, a new page under Easy Optimizer. It shows your latest PageSpeed result, what makes up the score and what to fix next. With Easy Optimizer Pro, your home page and up to 4 more pages are tested on phone and desktop every week, with 12 months of history on a chart that marks plugin and theme updates and your own settings changes.
@@ -489,6 +542,9 @@ The real-visitor script includes Google's web-vitals library (version 6.2.3, Apa
 Full release notes for 2.7.5 and older are in the [2.7.5 readme](https://plugins.svn.wordpress.org/easy-optimizer/tags/2.7.5/readme.txt).
 
 == Upgrade Notice ==
+
+= 2.9.1 =
+Smart CSS Remove now shares one render per post type (far fewer renders), plus fixes for Pro images, Smart CSS and cache clears. A Pro trial that ends now puts back the settings that connecting switched on. Deleting a post no longer empties the whole cache.
 
 = 2.9.0 =
 Security fix (CVE-2026-137005, cache preload Host header); please update. New Smart CSS renders pages in a real browser. Without Easy Optimizer Pro, original CSS files are delayed or loaded async (Remove is Pro). The trial connects the site by itself; old FluxCDN and free account keys are removed.

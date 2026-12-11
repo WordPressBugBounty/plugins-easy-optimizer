@@ -1627,7 +1627,8 @@ class EasyOpt_Cache_Preload {
             return;
         }
         update_option( 'easyopt_cache_preload_status', 'running', false );
-        $queue->start_queue();
+        // (2.9.1) This is a visitor's request: dispatch after the response.
+        $queue->start_queue_deferred();
     }
 
     // (2.3.3) sync_total_with_queue() removed — dead code with self-admitted

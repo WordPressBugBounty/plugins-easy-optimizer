@@ -293,7 +293,8 @@ function SiteCheck({ scan, onDeactivate, deactivating }) {
 }
 function Wizard() {
     const [preset, setPreset] = useState('balanced');
-    const [tracking, setTracking] = useState(true);
+    // (2.9.1) Unticked: usage data is opt-in, as the readme promises (audit TR-10).
+    const [tracking, setTracking] = useState(false);
     const [showInfo, setShowInfo] = useState(false);
     const [busy, setBusy] = useState(''); // '' | 'apply' | 'skip'
     const [scan, setScan] = useState(null);

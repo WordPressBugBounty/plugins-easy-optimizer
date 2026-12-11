@@ -57,7 +57,7 @@ class EasyOpt_Settings {
         );
 
         // (2.9.0) Speed Report renderer, mounted by the React app's Speed Report page.
-        wp_register_script( 'easyopt-speed-report', EASYOPT_URL . 'assets/speed-report.js', array(), EASYOPT_VERSION, true );
+        wp_register_script( 'easyopt-speed-report', EASYOPT_URL . 'assets/speed-report.min.js', array(), EASYOPT_VERSION, true );
 
         // React dashboard — depends on wp-element (WordPress's bundled React).
         wp_enqueue_script(
@@ -71,7 +71,7 @@ class EasyOpt_Settings {
         wp_enqueue_style( 'easyopt-admin', EASYOPT_URL . 'assets/style.css', array(), EASYOPT_VERSION );
 
         // (2.9.0) Speed Report: its renderer is plain JS loaded before the app.
-        wp_enqueue_style( 'easyopt-speed-report', EASYOPT_URL . 'assets/speed-report.css', array( 'easyopt-admin' ), EASYOPT_VERSION );
+        wp_enqueue_style( 'easyopt-speed-report', EASYOPT_URL . 'assets/speed-report.min.css', array( 'easyopt-admin' ), EASYOPT_VERSION );
 
         // (2.7.3) The Smart Images tab-view ping is gone: it logged a row per
         // admin per hour and measured nothing analyze_started does not.
