@@ -499,7 +499,7 @@ final class Client {
                 'impact'     => self::impact_for( $c['opt'] ),
                 'state'      => 'enable',
                 'opt'        => $c['opt'],
-                'label'      => __( 'Enable', 'easy-optimizer' ),
+                'label'      => _x( 'Enable', 'button: turn on a setting', 'easy-optimizer' ),
                 'tab'        => $c['tab'],
                 'sub'        => $c['sub'],
                 'note'       => '',
@@ -1614,7 +1614,7 @@ final class Client {
                 // (2.6.0) The button carries the verb only. The row title
                 // already names the finding, and repeating the full feature
                 // name in the button made every row say the same thing twice.
-                'label'      => $on ? __( 'Review', 'easy-optimizer' ) : __( 'Enable', 'easy-optimizer' ),
+                'label'      => $on ? _x( 'Review', 'button: open a setting to check it', 'easy-optimizer' ) : _x( 'Enable', 'button: turn on a setting', 'easy-optimizer' ),
                 'tab'        => (string) $action['tab'],
                 'sub'        => (string) $action['sub'],
                 'note'       => $on ? (string) $action['note'] : '',

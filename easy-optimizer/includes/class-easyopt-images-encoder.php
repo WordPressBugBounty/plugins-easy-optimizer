@@ -203,7 +203,8 @@ class EasyOpt_Images_Encoder {
             return new WP_Error(
                 'too_large',
                 sprintf(
-                    'Image needs ~%s to decode; only %s of PHP memory is available.',
+                    /* translators: 1: memory the image needs, 2: memory available. */
+                    __( 'Image needs ~%1$s to decode; only %2$s of PHP memory is available.', 'easy-optimizer' ),
                     size_format( $needed ),
                     size_format( (int) ( $remaining * self::MEMORY_SAFETY_FACTOR ) )
                 )

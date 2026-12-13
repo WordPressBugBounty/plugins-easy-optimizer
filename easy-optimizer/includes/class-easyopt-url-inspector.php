@@ -188,12 +188,12 @@ class EasyOpt_Url_Inspector {
     private static function skips( $url ) {
         $out = array();
         $map = array(
-            array( 'Page cache', 'cache_exclude_urls' ),
-            array( 'Delay JavaScript', 'delay_js_exclude_urls' ),
-            array( 'Defer JavaScript', 'defer_js_exclude_urls' ),
-            array( 'Remove Unused CSS', 'unused_css_exclude_urls' ),
-            array( 'Preload LCP', 'lcp_exclude_urls' ),
-            array( 'Font optimization', 'fonts_exclude_urls' ),
+            array( __( 'Page cache', 'easy-optimizer' ), 'cache_exclude_urls' ),
+            array( __( 'Delay JavaScript', 'easy-optimizer' ), 'delay_js_exclude_urls' ),
+            array( __( 'Defer JavaScript', 'easy-optimizer' ), 'defer_js_exclude_urls' ),
+            array( __( 'Reduce unused CSS', 'easy-optimizer' ), 'unused_css_exclude_urls' ),
+            array( __( 'Main image (LCP)', 'easy-optimizer' ), 'lcp_exclude_urls' ),
+            array( __( 'Font optimization', 'easy-optimizer' ), 'fonts_exclude_urls' ),
         );
         foreach ( $map as $def ) {
             $rule = self::matching_rule( $url, (string) EasyOpt_Config::get( $def[1], '' ) );
@@ -345,12 +345,12 @@ class EasyOpt_Url_Inspector {
 
             if ( preg_match( '/\b(jQuery|\$) is not defined|\$ is not a function|jQuery is not a function/i', $msg )
                  && ! (int) EasyOpt_Config::get( 'delay_js_exclude_jquery', 0 ) ) {
-                $out['jquery'] = array( 'kind' => 'check', 'setting' => 'easyopt_delay_js_exclude_jquery', 'value' => '1', 'label' => 'Exclude jQuery from Delay' );
+                $out['jquery'] = array( 'kind' => 'check', 'setting' => 'easyopt_delay_js_exclude_jquery', 'value' => '1', 'label' => __( 'Exclude jQuery from Delay', 'easy-optimizer' ) );
             } elseif ( preg_match( '/\b(jQuery|\$) is not defined|\$ is not a function|jQuery is not a function/i', $msg )
                  && EasyOpt_Config::js_defer_on()
                  && ! (int) EasyOpt_Config::get( 'defer_js_exclude_jquery', 1 ) ) {
                 // (2.9.0) Defer has its own Exclude jQuery.
-                $out['jquery'] = array( 'kind' => 'check', 'setting' => 'easyopt_defer_js_exclude_jquery', 'value' => '1', 'label' => 'Exclude jQuery from Defer' );
+                $out['jquery'] = array( 'kind' => 'check', 'setting' => 'easyopt_defer_js_exclude_jquery', 'value' => '1', 'label' => __( 'Exclude jQuery from Defer', 'easy-optimizer' ) );
             }
             if ( '' === $src ) {
                 continue;
@@ -362,7 +362,7 @@ class EasyOpt_Url_Inspector {
                     }
                     foreach ( isset( $it['paths'] ) ? $it['paths'] : array() as $p ) {
                         if ( false !== stripos( $src, $p ) ) {
-                            $out[ 'oneclick:' . $id ] = array( 'kind' => 'oneclick', 'setting' => 'easyopt_delay_js_oneclick', 'value' => $id, 'label' => 'Tick "' . $it['label'] . '" under One-click exclusions' );
+                            $out[ 'oneclick:' . $id ] = array( 'kind' => 'oneclick', 'setting' => 'easyopt_delay_js_oneclick', 'value' => $id, 'label' => sprintf( /* translators: %s: a one-click exclusion's name. */ __( 'Tick "%s" under One-click exclusions', 'easy-optimizer' ), $it['label'] ) );
                             continue 3;
                         }
                     }
@@ -373,9 +373,9 @@ class EasyOpt_Url_Inspector {
                 continue;
             }
             if ( $delay ) {
-                $out[ 'delay:' . $kw ] = array( 'kind' => 'line', 'setting' => 'easyopt_delay_js_exclude', 'value' => $kw, 'label' => 'Add "' . $kw . '" to Exclude from Delay' );
+                $out[ 'delay:' . $kw ] = array( 'kind' => 'line', 'setting' => 'easyopt_delay_js_exclude', 'value' => $kw, 'label' => sprintf( /* translators: %s: part of a script's address. */ __( 'Add "%s" to Exclude from Delay', 'easy-optimizer' ), $kw ) );
             } elseif ( $defer ) {
-                $out[ 'defer:' . $kw ] = array( 'kind' => 'line', 'setting' => 'easyopt_defer_js_exclude', 'value' => $kw, 'label' => 'Add "' . $kw . '" to Exclude from Defer' );
+                $out[ 'defer:' . $kw ] = array( 'kind' => 'line', 'setting' => 'easyopt_defer_js_exclude', 'value' => $kw, 'label' => sprintf( /* translators: %s: part of a script's address. */ __( 'Add "%s" to Exclude from Defer', 'easy-optimizer' ), $kw ) );
             }
         }
         return array_values( $out );

@@ -57,16 +57,19 @@ class EasyOpt_Settings {
         );
 
         // (2.9.0) Speed Report renderer, mounted by the React app's Speed Report page.
-        wp_register_script( 'easyopt-speed-report', EASYOPT_URL . 'assets/speed-report.min.js', array(), EASYOPT_VERSION, true );
+        wp_register_script( 'easyopt-speed-report', EASYOPT_URL . 'assets/speed-report.min.js', array( 'wp-i18n' ), EASYOPT_VERSION, true );
+        wp_set_script_translations( 'easyopt-speed-report', 'easy-optimizer' );
 
         // React dashboard — depends on wp-element (WordPress's bundled React).
         wp_enqueue_script(
             'easyopt-dashboard',
             EASYOPT_URL . 'assets/app.js',
-            array( 'wp-element', 'freemius-checkout', 'easyopt-speed-report' ), // React via WordPress
+            array( 'wp-element', 'wp-i18n', 'freemius-checkout', 'easyopt-speed-report' ), // React via WordPress
             defined( 'EASYOPT_VERSION' ) ? EASYOPT_VERSION : '2.0.0',
             true
         );
+        // (audit 05) The admin app's strings are translated through wp.i18n.
+        wp_set_script_translations( 'easyopt-dashboard', 'easy-optimizer' );
 
         wp_enqueue_style( 'easyopt-admin', EASYOPT_URL . 'assets/style.css', array(), EASYOPT_VERSION );
 

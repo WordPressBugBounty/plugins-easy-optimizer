@@ -45,7 +45,7 @@ class EasyOpt_Speed_Column {
 
 	/** Before the date, or last. */
 	public static function columns( $cols ) {
-		$label = __( 'Speed', 'easy-optimizer' );
+		$label = _x( 'Speed', 'posts list column', 'easy-optimizer' );
 		$out   = array();
 		foreach ( $cols as $k => $v ) {
 			if ( 'date' === $k ) {
@@ -106,7 +106,8 @@ class EasyOpt_Speed_Column {
 			return;
 		}
 		wp_enqueue_style( 'easyopt-speed-report', EASYOPT_URL . 'assets/speed-report.min.css', array(), EASYOPT_VERSION );
-		wp_enqueue_script( 'easyopt-speed-report', EASYOPT_URL . 'assets/speed-report.min.js', array(), EASYOPT_VERSION, true );
+		wp_enqueue_script( 'easyopt-speed-report', EASYOPT_URL . 'assets/speed-report.min.js', array( 'wp-i18n' ), EASYOPT_VERSION, true );
+		wp_set_script_translations( 'easyopt-speed-report', 'easy-optimizer' );
 		wp_add_inline_script(
 			'easyopt-speed-report',
 			'window.EasyOptSpeed&&window.EasyOptSpeed.column(' . wp_json_encode( array(

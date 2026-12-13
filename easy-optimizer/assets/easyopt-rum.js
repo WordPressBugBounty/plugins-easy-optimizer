@@ -3,7 +3,9 @@
  * views, only while real-visitor tracking is on, never for logged-in users.
  * Sends one beacon per page view: the page's path (no query string), phone or
  * desktop, and its loading, responsiveness and stability times. No cookies,
- * no storage, no IDs.
+ * no storage, no IDs. (audit 06) On pages where Delay JavaScript runs, the
+ * script errors the page noted (message and file, at most 5) go to the site
+ * itself, in a second beacon, only when there were any.
  *
  * Includes web-vitals 6.2.3, Copyright Google LLC, Apache License 2.0
  * (see assets/vendor-licenses/web-vitals-LICENSE.txt).
@@ -17,6 +19,15 @@ var webVitals=function(t){"use strict";let n=-1;const e=()=>n,i=t=>{addEventList
 var v = {}, sent = false;
 // Phones and tablets (touch first) count as phone, as PageSpeed does.
 var dev = (w.matchMedia && w.matchMedia('(pointer: coarse)').matches) || w.innerWidth < 768 ? 'm' : 'd';
+// (audit 06 E7) Errors from the head catcher (easyopt-rum-err) go to
+// this site (c.e), never to the collector.
+var eSent = false;
+function sendErrors() {
+	var q = w.easyoptRumE;
+	if (eSent || !c.e || !q || !q.length) { return; }
+	eSent = true;
+	try { n.sendBeacon(c.e, JSON.stringify({ p: w.location.pathname, d: dev, e: q.slice(0, 5) })); } catch (e) { /* nothing to do */ }
+}
 function put(m) {
 	v[m.name.toLowerCase()] = m.name === 'CLS' ? Math.round(m.value * 10000) / 10000 : Math.round(m.value);
 }
@@ -40,5 +51,5 @@ webVitals.onINP(put);
 // LCP, CLS and INP in its own listener on window in the capture phase, which
 // runs before this one on document, so they are in before the beacon leaves.
 // Not on pagehide: in Chrome it comes first, before CLS and INP are final.
-d.addEventListener('visibilitychange', function () { if (d.visibilityState === 'hidden') { send(); } });
+d.addEventListener('visibilitychange', function () { if (d.visibilityState === 'hidden') { send(); sendErrors(); } });
 })(window, document, navigator);

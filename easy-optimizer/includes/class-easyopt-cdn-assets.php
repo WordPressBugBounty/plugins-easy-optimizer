@@ -397,7 +397,7 @@ class EasyOpt_CDN_Assets {
         }
         $body = ltrim( (string) wp_remote_retrieve_body( $res ) );
         if ( '' === $body || '<' === $body[0] ) {
-            return 'The CDN did not return the file.';
+            return __( 'The CDN did not return the file.', 'easy-optimizer' );
         }
         return '';
     }
@@ -438,7 +438,7 @@ class EasyOpt_CDN_Assets {
         if ( ! isset( $schedules[ self::HEALTH_EVERY ] ) ) {
             $schedules[ self::HEALTH_EVERY ] = array(
                 'interval' => 15 * MINUTE_IN_SECONDS,
-                'display'  => 'Every 15 minutes (Easy Optimizer CDN check)',
+                'display'  => __( 'Every 15 minutes (Easy Optimizer CDN check)', 'easy-optimizer' ),
             );
         }
         return $schedules;

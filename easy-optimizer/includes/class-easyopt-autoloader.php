@@ -43,6 +43,8 @@ if ( ! class_exists( 'EasyOpt_Autoloader' ) ) {
             'EasyOpt_Speed_Report'         => 'includes/class-easyopt-speed-report.php',
             'EasyOpt_Speed_Column'         => 'includes/class-easyopt-speed-column.php',
             'EasyOpt_RUM'                  => 'includes/class-easyopt-rum.php',
+            'EasyOpt_JS_Errors'            => 'includes/class-easyopt-js-errors.php',
+            'EasyOpt_Try_It'               => 'includes/class-easyopt-try-it.php',
             'EasyOpt_Abilities'            => 'includes/class-easyopt-abilities.php',
             'EasyOpt_Cache'                => 'includes/class-easyopt-cache.php',
             'EasyOpt_Cache_Counter'        => 'includes/class-easyopt-cache-counter.php',

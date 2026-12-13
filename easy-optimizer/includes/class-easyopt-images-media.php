@@ -35,7 +35,7 @@ class EasyOpt_Images_Media {
 
     public static function add_column( $columns ) {
         if ( self::allowed() ) {
-            $columns[ self::KEY ] = __( 'Optimization', 'easy-optimizer' );
+            $columns[ self::KEY ] = _x( 'Optimization', 'media library column', 'easy-optimizer' );
         }
         return $columns;
     }
@@ -53,7 +53,7 @@ class EasyOpt_Images_Media {
         $html = self::status_html( $post->ID );
         if ( '' !== $html ) {
             $fields[ self::KEY ] = array(
-                'label' => __( 'Optimization', 'easy-optimizer' ),
+                'label' => _x( 'Optimization', 'media library field label', 'easy-optimizer' ),
                 'input' => 'html',
                 'html'  => $html,
             );
@@ -123,7 +123,7 @@ class EasyOpt_Images_Media {
 
         $html = '<div class="easyopt-img-status">' . esc_html( $text );
         if ( $action ) {
-            $label = 'restore' === $action ? __( 'Restore original', 'easy-optimizer' ) : __( 'Optimize', 'easy-optimizer' );
+            $label = 'restore' === $action ? __( 'Restore original', 'easy-optimizer' ) : _x( 'Optimize', 'button: optimize this image', 'easy-optimizer' );
             $busy  = 'restore' === $action ? __( 'Restoring…', 'easy-optimizer' ) : __( 'Queueing…', 'easy-optimizer' );
             $html .= sprintf(
                 '<br><button type="button" class="button-link" data-easyopt-img="%1$s" data-id="%2$d" data-label="%3$s" data-busy="%4$s">%3$s</button>',

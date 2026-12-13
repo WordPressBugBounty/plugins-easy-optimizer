@@ -299,15 +299,15 @@ class EasyOpt_DB_Snapshot {
         global $wpdb;
         $dir = self::dir();
         if ( '' === $dir ) {
-            return array( 'ok' => false, 'error' => 'Snapshots directory not available' );
+            return array( 'ok' => false, 'error' => __( "The snapshots folder isn't available. Check that wp-content/uploads can be written to.", 'easy-optimizer' ) );
         }
         $basename = preg_replace( '/[^a-zA-Z0-9_\-]/', '', (string) $basename );
         if ( '' === $basename ) {
-            return array( 'ok' => false, 'error' => 'Invalid snapshot id' );
+            return array( 'ok' => false, 'error' => __( 'That snapshot no longer exists. Refresh the list.', 'easy-optimizer' ) );
         }
         $path = $dir . $basename . '.json.gz';
         if ( ! file_exists( $path ) ) {
-            return array( 'ok' => false, 'error' => 'Snapshot data file missing' );
+            return array( 'ok' => false, 'error' => __( "This snapshot's file is missing. Take a new snapshot.", 'easy-optimizer' ) );
         }
 
         // We pass offset in BYTES so the caller can resume across requests
@@ -315,7 +315,7 @@ class EasyOpt_DB_Snapshot {
         // line. gzseek() is supported on read-mode gzip handles.
         $fp = @gzopen( $path, 'rb' );
         if ( ! $fp ) {
-            return array( 'ok' => false, 'error' => 'Could not open snapshot' );
+            return array( 'ok' => false, 'error' => __( "Couldn't open this snapshot's file.", 'easy-optimizer' ) );
         }
         if ( $offset > 0 ) {
             // gzseek on compressed data is O(offset) — it decompresses to

@@ -213,7 +213,12 @@ class EasyOpt_Abilities {
                     $plugins[] = array(
                         'kind'   => 'conflict',
                         'title'  => (string) $f['name'],
-                        'detail' => sprintf( 'Also %s, running Easy Optimizer\'s %s a second time.', $f['reason'], $f['feat'] ),
+                        'detail' => sprintf(
+                            /* translators: 1: what the other plugin also does, 2: the Easy Optimizer feature it repeats. */
+                            __( 'Also %1$s, running Easy Optimizer\'s %2$s a second time.', 'easy-optimizer' ),
+                            $f['reason'],
+                            $f['feat']
+                        ),
                     );
                 }
             }
@@ -258,25 +263,25 @@ class EasyOpt_Abilities {
         if ( ( $on( 'preload_fonts' ) || $on( 'lazyload_fonts' ) ) && ! $on( 'unused_css' ) ) {
             $out[] = array(
                 'settings' => array( 'easyopt_preload_fonts', 'easyopt_lazyload_fonts', 'easyopt_unused_css' ),
-                'issue'    => 'Smart Preload Fonts and Smart Lazyload Fonts work through Remove Unused CSS, which is off, so they do nothing.',
+                'issue'    => __( 'Smart preload fonts and Smart lazy load fonts work through Reduce unused CSS, which is off, so they do nothing.', 'easy-optimizer' ),
             );
         } elseif ( $on( 'lazyload_fonts' ) && class_exists( 'EasyOpt_Unused_CSS' ) && 'remove' === EasyOpt_Unused_CSS::behaviour() ) {
             $out[] = array(
                 'settings' => array( 'easyopt_lazyload_fonts', 'easyopt_cloud_css_mode' ),
-                'issue'    => 'Smart Lazyload Fonts does nothing while Smart CSS removes the original stylesheets (mode "Remove").',
+                'issue'    => __( 'Smart lazy load fonts does nothing while Smart CSS removes the original stylesheets (mode "Remove").', 'easy-optimizer' ),
             );
         }
         if ( $on( 'lazy_youtube' ) && ! $on( 'lazy_iframes' ) ) {
             $out[] = array(
                 'settings' => array( 'easyopt_lazy_youtube', 'easyopt_lazy_iframes' ),
-                'issue'    => 'YouTube preview images are part of iframe lazy loading, which is off, so videos load as normal.',
+                'issue'    => __( 'YouTube preview images are part of iframe lazy loading, which is off, so videos load as normal.', 'easy-optimizer' ),
             );
         }
         if ( class_exists( 'EasyOpt_CDN_Assets' ) ) {
             if ( EasyOpt_CDN_Assets::configured( 'custom' ) && EasyOpt_CDN_Assets::configured( 'cloud' ) && EasyOpt_CDN_Assets::healthy( 'cloud' ) ) {
                 $out[] = array(
                     'settings' => array( 'easyopt_cdn_custom', 'easyopt_cloud_assets' ),
-                    'issue'    => 'Your own CDN is set up but not used: FluxPress asset delivery is on and takes precedence. Your CDN takes over only if FluxPress stops answering.',
+                    'issue'    => __( 'Your own CDN is set up but not used: the Easy Optimizer CDN is on and goes first. Your CDN takes over only if it stops answering.', 'easy-optimizer' ),
                 );
             }
             foreach ( EasyOpt_CDN_Assets::health() as $mode => $h ) {
@@ -284,8 +289,9 @@ class EasyOpt_Abilities {
                     $out[] = array(
                         'settings' => array( 'cloud' === $mode ? 'easyopt_cloud_assets' : 'easyopt_cdn_custom_url' ),
                         'issue'    => sprintf(
-                            '%s is not reachable (%s), so files load from this server until it answers. Checked every 15 minutes.',
-                            'cloud' === $mode ? 'FluxPress asset delivery' : 'Your own CDN',
+                            /* translators: 1: "Easy Optimizer CDN" or "Your own CDN", 2: the error. */
+                            __( '%1$s is not reachable (%2$s), so files load from this server until it answers. Checked every 15 minutes.', 'easy-optimizer' ),
+                            'cloud' === $mode ? __( 'Easy Optimizer CDN', 'easy-optimizer' ) : __( 'Your own CDN', 'easy-optimizer' ),
                             self::redact( isset( $h['error'] ) ? $h['error'] : '' )
                         ),
                     );
@@ -293,7 +299,7 @@ class EasyOpt_Abilities {
                 if ( is_array( $h ) && isset( $h['cors'] ) && false === $h['cors'] ) {
                     $out[] = array(
                         'settings' => array( 'easyopt_cdn_custom_url' ),
-                        'issue'    => 'Your own CDN sends no Access-Control-Allow-Origin header for fonts, so fonts and stylesheets load from this server.',
+                        'issue'    => __( 'Your own CDN sends no Access-Control-Allow-Origin header for fonts, so fonts and stylesheets load from this server.', 'easy-optimizer' ),
                     );
                 }
             }

@@ -30,6 +30,9 @@ class EasyOpt_Unused_CSS {
     /** @var string  URL-type slug used for the cache filename */
     private static $page_context   = '';
 
+    /** @var array{0:int,1:int}  (audit 06) Stylesheets page_sheet_sigs() saw: count, local bytes. */
+    private static $sheet_size = array( 0, 0 );
+
     /** @var array   Tags / IDs / classes actually present in the DOM */
     private static $active_selectors = array();
 
@@ -3403,7 +3406,8 @@ class EasyOpt_Unused_CSS {
      * @return array<string,string>
      */
     private static function page_sheet_sigs( array $links, array $excluded ) {
-        $out = array();
+        $out              = array();
+        self::$sheet_size = array( 0, 0 );
         foreach ( $links as $link ) {
             $atts = self::parse_atts( isset( $link[1] ) ? $link[1] : '' );
             if ( empty( $atts['href'] ) || empty( $atts['rel'] ) || 'stylesheet' !== strtolower( $atts['rel'] ) ) {
@@ -3420,6 +3424,10 @@ class EasyOpt_Unused_CSS {
             $key  = ! empty( $atts['id'] ) ? 'id:' . $atts['id'] : 'href:' . $path;
             $file = self::get_local_path( $href );
             $stat = ( $file && is_file( $file ) ) ? @stat( $file ) : false;
+            ++self::$sheet_size[0];
+            if ( false !== $stat ) {
+                self::$sheet_size[1] += (int) $stat['size'];
+            }
             if ( false === $stat ) {
                 $sig = $href;
             } elseif ( false !== strpos( $path, '/cache/easyopt/' ) ) {
@@ -3459,6 +3467,39 @@ class EasyOpt_Unused_CSS {
             $data[ $key ] = count( $list ) > self::SHEET_SIG_VARIANTS ? array( '*' ) : $list;
         }
         self::write_file( self::sheets_sidecar_path(), wp_json_encode( $data ) );
+        // (audit 06) The home page's stylesheets as built from, for the
+        // Pro tab's "CSS before and after" (home_css_compare()).
+        if ( self::is_home_ctx( preg_replace( '/-mobile$/', '', self::$page_context ) ) && self::$sheet_size[0] > 0 ) {
+            self::write_file( self::$cache_dir . self::$page_context . '.size.json', wp_json_encode( array(
+                'n' => self::$sheet_size[0],
+                'b' => self::$sheet_size[1],
+            ) ) );
+        }
+    }
+
+    /**
+     * (audit 06) The home page's CSS before and after: the stylesheets
+     * its Used CSS was built from (count, bytes of the local ones) and the
+     * size of the CSS it is served now. Null until a build recorded it.
+     *
+     * @return array{sheets:int,before:int,after:int}|null
+     */
+    public static function home_css_compare() {
+        $dir = trailingslashit( WP_CONTENT_DIR ) . 'cache/easyopt/css/';
+        foreach ( array( 'front', 'home', 'front-mobile', 'home-mobile' ) as $ctx ) {
+            $raw  = @file_get_contents( $dir . $ctx . '.size.json' ); // phpcs:ignore
+            $size = is_string( $raw ) ? json_decode( $raw, true ) : null;
+            if ( ! is_array( $size ) || empty( $size['b'] ) ) {
+                continue;
+            }
+            foreach ( array( '.served.css', '.used.css' ) as $ext ) {
+                $after = @filesize( $dir . $ctx . $ext ); // phpcs:ignore
+                if ( $after ) {
+                    return array( 'sheets' => (int) $size['n'], 'before' => (int) $size['b'], 'after' => (int) $after );
+                }
+            }
+        }
+        return null;
     }
 
     /**
@@ -3765,7 +3806,7 @@ class EasyOpt_Unused_CSS {
 
             // (2.5.2) Selector-union sidecars accumulated per shared type,
             // and (2.8.0) the stylesheet fingerprints.
-            $selector_sidecars = array_merge( (array) glob( $dir . '*.selectors.json' ), (array) glob( $dir . '*.sheets.json' ), (array) glob( $dir . '*.inline.json' ) );
+            $selector_sidecars = array_merge( (array) glob( $dir . '*.selectors.json' ), (array) glob( $dir . '*.sheets.json' ), (array) glob( $dir . '*.inline.json' ), (array) glob( $dir . '*.size.json' ) );
             if ( $selector_sidecars ) {
                 foreach ( $selector_sidecars as $file ) {
                     if ( is_file( $file ) ) {
@@ -3944,6 +3985,9 @@ class EasyOpt_Unused_CSS {
             // (2.8.0) Stylesheet fingerprints.
             $type . '.sheets.json',
             $type . '-mobile.sheets.json',
+            // (audit 06) Home page stylesheet sizes (home_css_compare()).
+            $type . '.size.json',
+            $type . '-mobile.size.json',
             // (2.5.4 / perf #2) Transformed-CSS sidecars. Signature-guarded
             // (a stale one is ignored), removed here for tidiness.
             $type . '.used.final.css',

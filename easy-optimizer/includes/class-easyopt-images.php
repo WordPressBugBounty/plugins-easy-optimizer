@@ -556,7 +556,7 @@ class EasyOpt_Images {
         if ( (int) ( $task['_attempts'] ?? 0 ) > self::MAX_RETRIES ) {
             $meta['optimized_at'] = time();
             $meta['sig']          = self::settings_signature();
-            $meta['errors']       = array( 'The server stopped the optimizer while it was encoding this image (time or memory limit), so it was skipped.' );
+            $meta['errors']       = array( __( 'The server stopped the optimizer while it was encoding this image (time or memory limit), so it was skipped.', 'easy-optimizer' ) );
             update_post_meta( $id, self::META, $meta );
             return;
         }

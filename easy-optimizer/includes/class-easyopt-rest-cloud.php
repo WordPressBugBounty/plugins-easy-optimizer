@@ -282,7 +282,7 @@ class EasyOpt_REST_Cloud {
 			return rest_ensure_response( array(
 				'success' => false,
 				'code'    => 'unreachable',
-				'message' => __( 'Could not reach the Easy Optimizer Cloud service. Check your connection and try again.', 'easy-optimizer' ),
+				'message' => __( 'Could not reach Easy Optimizer Pro. Check your connection and try again.', 'easy-optimizer' ),
 			) );
 		}
 		$body = json_decode( wp_remote_retrieve_body( $resp ), true );
@@ -1080,7 +1080,7 @@ class EasyOpt_REST_Cloud {
 				'message' => is_array( $body ) && ! empty( $body['message'] )
 					? (string) $body['message']
 					: ( is_wp_error( $resp )
-						? __( 'Couldn\'t reach Easy Optimizer Cloud from this server. Check the site can make outgoing connections, then try again.', 'easy-optimizer' )
+						? __( 'Couldn\'t reach Easy Optimizer Pro from this server. Check the site can make outgoing connections, then try again.', 'easy-optimizer' )
 						: __( 'Couldn\'t connect that license key. Please try again in a minute.', 'easy-optimizer' ) ),
 			);
 		}
@@ -1149,18 +1149,19 @@ class EasyOpt_REST_Cloud {
 		// site that drifted (or a lapsed trial that fell back) comes back correct.
 		// Saved with the credentials below, in one batch, so the save-coordinator
 		// clears generated CSS / LCP rows for every change.
+		// (audit 06 E1) Pro's own switches only. Delay JavaScript (with
+		// jQuery and the site's own scripts) and LCP preload are free and stay as
+		// the owner set them: forcing jQuery delay was the classic page-breaker,
+		// and it made "+N from Pro" count free settings. The Pro tab suggests
+		// Delay JS when it is off. Reduce unused CSS stays: Smart CSS runs
+		// inside it (EasyOpt_Cloud_CSS::enabled()).
 		$force = array(
 			'easyopt_img_opt'                 => 1,        // Images
 			'easyopt_cloud_assets'            => 1,        // CSS, JS & fonts from the edge
-			'easyopt_delay_js'                => 1,        // JavaScript Optimization…
-			'easyopt_delay_js_method'         => 'delay',  // …delay until interaction
-			'easyopt_delay_js_exclude_jquery' => 0,        // jQuery delayed too (best scores)
-			'easyopt_delay_js_external_only'  => 0,        // own scripts delayed too (best scores)
 			'easyopt_unused_css'              => 1,        // Unused CSS…
 			'easyopt_unused_css_behavior'     => 'delayed', // …delayed (not async/remove)
 			'easyopt_cloud_unused_css'        => 1,        // cloud (headless) Unused CSS
 			'easyopt_cloud_css_mode'          => 'remove', // (2.9.0) …in Remove mode. Smart Lazyload Fonts is no longer forced: it does nothing while Smart CSS is on.
-			'easyopt_lcp_preload'             => 1,        // (2.7.2) LCP preload — a fresh install's wizard baseline leaves it 0
 		);
 		// (2.7.4) ONE save. Each Config::set() was its own option write plus a
 		// full save-coordinator pass — about twenty per connect. A single
@@ -1261,7 +1262,20 @@ class EasyOpt_REST_Cloud {
 			'scores'      => class_exists( '\\EasyOpt\\Psi\\Client' ) ? \EasyOpt\Psi\Client::cloud_scores() : null,
 			// (2.9.0) Pages with Cloud CSS built, for the Pro tab.
 			'css_pages'   => class_exists( 'EasyOpt_Cloud_CSS' ) ? EasyOpt_Cloud_CSS::page_count() : 0,
+			// (audit 06) Smart CSS renders this month out of the plan's
+			// allowance, and the home page's CSS before and after.
+			'css_render'  => class_exists( 'EasyOpt_Cloud_CSS' ) && EasyOpt_Cloud_CSS::enabled() ? self::css_render() : null,
 		) );
+	}
+
+	/** (audit 06) For usage(): { used, limit, compare } while Smart CSS is on. */
+	private static function css_render() {
+		$s = EasyOpt_Cloud_CSS::summary();
+		return array(
+			'used'    => (int) $s['pagesUsed'],
+			'limit'   => (int) $s['pagesLimit'],
+			'compare' => class_exists( 'EasyOpt_Unused_CSS' ) ? EasyOpt_Unused_CSS::home_css_compare() : null,
+		);
 	}
 
 	public static function disconnect( $req = null ) {

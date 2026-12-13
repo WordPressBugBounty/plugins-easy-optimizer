@@ -2,6 +2,8 @@
 "use strict";
 "use strict";
 const React = wp.element;
+// (audit 05) Translations: strings go through wp.i18n (script deps include wp-i18n).
+const { __, _n, sprintf } = wp.i18n;
 const { createElement, useState, useEffect } = wp.element;
 const { createRoot } = wp.element;
 const CFG = () => window.__EASYOPT_WIZARD__ || {};
@@ -32,38 +34,38 @@ const WarnIcon = () => (React.createElement("svg", { viewBox: "0 0 24 24", width
  * line can show which of its settings another plugin keeps.
  */
 const ITEM = {
-    cache: { parts: [['easyopt_cache', 'Page Cache'], ['easyopt_cache_browser_caching', 'Browser Caching'], ['easyopt_cache_gzip', 'Gzip']], hint: 'Ready-made pages, smaller files' },
-    preload: { parts: [['easyopt_cache_preload', 'Preload Cache'], ['easyopt_instant_preload', 'Page Prefetching']], hint: 'Cache built ahead; next pages start early' },
-    lcp: { parts: [['easyopt_lcp_preload', 'Auto Preload Largest Image']], hint: 'Main image loads first' },
-    lazy: { parts: [['easyopt_lazy_images', 'Lazy Load Images'], ['easyopt_lazy_iframes', 'Iframes'], ['easyopt_lazy_videos', 'Videos']], hint: 'Load as visitors scroll' },
-    fonts: { parts: [['easyopt_font_display_swap', 'Force Font Display Swap']], hint: 'Text shows straight away' },
-    ucss: { parts: [['easyopt_unused_css', 'Optimize CSS Delivery']], hint: 'Each page gets only the CSS it needs' },
-    djs: { parts: [['easyopt_delay_js', 'Delay JavaScript']], hint: 'Scripts wait for a tap or scroll' },
-    dims: { parts: [['easyopt_add_missing_dims', 'Add Missing Image Dimensions']], hint: "Saves space so images don't push text down" },
-    emoji: { parts: [['easyopt_bloat_emojis', 'Disable Emojis']], hint: 'One script less; emojis still show' },
-    yt: { parts: [['easyopt_lazy_youtube', 'Replace YouTube videos with a preview image']], hint: '' },
+    cache: { parts: [['easyopt_cache', __('Page cache', 'easy-optimizer')], ['easyopt_cache_browser_caching', __('Browser caching', 'easy-optimizer')], ['easyopt_cache_gzip', __('Gzip', 'easy-optimizer')]], hint: __('Ready-made pages, smaller files', 'easy-optimizer') },
+    preload: { parts: [['easyopt_cache_preload', __('Warm-up', 'easy-optimizer')], ['easyopt_instant_preload', __('Prefetch pages', 'easy-optimizer')]], hint: __('Cache built ahead; next pages start early', 'easy-optimizer') },
+    lcp: { parts: [['easyopt_lcp_preload', __('Preload main image (LCP)', 'easy-optimizer')]], hint: __('Main image loads first', 'easy-optimizer') },
+    lazy: { parts: [['easyopt_lazy_images', __('Lazy load images', 'easy-optimizer')], ['easyopt_lazy_iframes', __('Iframes', 'easy-optimizer')], ['easyopt_lazy_videos', __('Videos', 'easy-optimizer')]], hint: __('Load as visitors scroll', 'easy-optimizer') },
+    fonts: { parts: [['easyopt_font_display_swap', __('Keep text visible while fonts load', 'easy-optimizer')]], hint: __('Text shows straight away', 'easy-optimizer') },
+    ucss: { parts: [['easyopt_unused_css', __('Reduce unused CSS', 'easy-optimizer')]], hint: __('Each page gets only the CSS it needs', 'easy-optimizer') },
+    djs: { parts: [['easyopt_delay_js', __('Delay JavaScript', 'easy-optimizer')]], hint: __('Scripts wait for a tap or scroll', 'easy-optimizer') },
+    dims: { parts: [['easyopt_add_missing_dims', __('Add missing image dimensions', 'easy-optimizer')]], hint: __("Saves space so images don't push text down", 'easy-optimizer') },
+    emoji: { parts: [['easyopt_bloat_emojis', __('Disable emojis', 'easy-optimizer')]], hint: __('One script less; emojis still show', 'easy-optimizer') },
+    yt: { parts: [['easyopt_lazy_youtube', __('Replace YouTube videos with a preview image', 'easy-optimizer')]], hint: '' },
 };
 // Must match EasyOpt_Presets::map(). Each card lists only what its tier adds.
 const PRESETS = [
     {
-        key: 'safe', name: 'Safe', tag: 'Lowest risk', risk: 1,
-        desc: "Doesn't change how CSS or JavaScript load.",
+        key: 'safe', name: __('Safe', 'easy-optimizer'), tag: __('Lowest risk', 'easy-optimizer'), risk: 1,
+        desc: __("Doesn't change how CSS or JavaScript load.", 'easy-optimizer'),
         plus: '',
         items: [ITEM.cache, ITEM.preload, ITEM.lcp, ITEM.lazy, ITEM.fonts],
     },
     {
-        key: 'balanced', name: 'Balanced', tag: 'Best for most sites', risk: 2, recommended: true,
-        desc: 'The bigger speed gains, from CSS and JavaScript.',
-        plus: 'Safe',
+        key: 'balanced', name: __('Balanced', 'easy-optimizer'), tag: __('Best for most sites', 'easy-optimizer'), risk: 2, recommended: true,
+        desc: __('The bigger speed gains, from CSS and JavaScript.', 'easy-optimizer'),
+        plus: __('Safe', 'easy-optimizer'),
         items: [ITEM.ucss, ITEM.djs, ITEM.dims],
     },
     {
-        key: 'maximum', name: 'Maximum', tag: 'Best score', risk: 3,
-        desc: 'Highest score. Check menus, sliders and forms after.',
-        plus: 'Balanced',
+        key: 'maximum', name: __('Maximum', 'easy-optimizer'), tag: __('Best score', 'easy-optimizer'), risk: 3,
+        desc: __('Highest score. Check menus, sliders and forms after.', 'easy-optimizer'),
+        plus: __('Balanced', 'easy-optimizer'),
         items: [
-            { ...ITEM.ucss, hint: 'Full CSS files wait for a tap or scroll' },
-            { ...ITEM.djs, hint: 'jQuery waits too' },
+            { ...ITEM.ucss, hint: __('Full CSS files wait for a tap or scroll', 'easy-optimizer') },
+            { ...ITEM.djs, hint: __('Also delays jQuery: check menus and forms', 'easy-optimizer') },
             ITEM.emoji,
             ITEM.yt,
         ],
@@ -74,16 +76,19 @@ const CARD_KEYS = {};
 Object.keys(ITEM).forEach(k => ITEM[k].parts.forEach(p => { CARD_KEYS[p[0]] = true; }));
 // How the site check names a job in a sentence.
 const JOB = {
-    easyopt_cache: 'page caching', easyopt_cache_browser_caching: 'page caching',
-    easyopt_cache_gzip: 'page caching', easyopt_cache_preload: 'page caching',
-    easyopt_instant_preload: 'page prefetching', easyopt_lcp_preload: 'image preloading',
-    easyopt_lazy_images: 'lazy loading', easyopt_lazy_iframes: 'lazy loading',
-    easyopt_lazy_videos: 'lazy loading', easyopt_lazy_youtube: 'lazy loading',
-    easyopt_font_display_swap: 'font loading', easyopt_unused_css: 'unused CSS',
-    easyopt_delay_js: 'delayed JavaScript', easyopt_add_missing_dims: 'image dimensions',
-    easyopt_bloat_emojis: 'emoji removal',
+    easyopt_cache: __('page caching', 'easy-optimizer'), easyopt_cache_browser_caching: __('page caching', 'easy-optimizer'),
+    easyopt_cache_gzip: __('page caching', 'easy-optimizer'), easyopt_cache_preload: __('page caching', 'easy-optimizer'),
+    easyopt_instant_preload: __('page prefetching', 'easy-optimizer'), easyopt_lcp_preload: __('image preloading', 'easy-optimizer'),
+    easyopt_lazy_images: __('lazy loading', 'easy-optimizer'), easyopt_lazy_iframes: __('lazy loading', 'easy-optimizer'),
+    easyopt_lazy_videos: __('lazy loading', 'easy-optimizer'), easyopt_lazy_youtube: __('lazy loading', 'easy-optimizer'),
+    easyopt_font_display_swap: __('font loading', 'easy-optimizer'), easyopt_unused_css: __('unused CSS', 'easy-optimizer'),
+    easyopt_delay_js: __('delayed JavaScript', 'easy-optimizer'), easyopt_add_missing_dims: __('image dimensions', 'easy-optimizer'),
+    easyopt_bloat_emojis: __('emoji removal', 'easy-optimizer'),
 };
-const andList = (a) => a.length < 2 ? (a[0] || '') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1];
+/* translators: %1$s: a comma-separated list, %2$s: the last item. */
+const andList = (a) => a.length < 2 ? (a[0] || '') : sprintf(__('%1$s and %2$s', 'easy-optimizer'), a.slice(0, -1).join(', '), a[a.length - 1]);
+// Sentences with a bold plugin name: the translator moves <name/> and <jobs/>.
+const ie = (s, map) => wp.element.createInterpolateElement(s, map);
 const sameName = (a, b) => {
     const x = String(a || '').toLowerCase(), y = String(b || '').toLowerCase();
     return x !== '' && y !== '' && (x.indexOf(y) !== -1 || y.indexOf(x) !== -1);
@@ -106,7 +111,7 @@ function itemRows(it, scan) {
         rows.push({
             own: true,
             name: owned.map((p) => p[1]).join(', '),
-            chip: first.by ? first.by + ' handles this' : 'Off on this site',
+            chip: first.by ? sprintf(/* translators: %s: plugin name */ __('%s handles this', 'easy-optimizer'), first.by) : __('Off on this site', 'easy-optimizer'),
             title: first.reason || '',
             hint: free.length ? '' : it.hint,
         });
@@ -115,7 +120,7 @@ function itemRows(it, scan) {
         let tk = '';
         free.forEach((p) => { if (!tk && takes[p[0]])
             tk = takes[p[0]]; });
-        rows.push({ own: false, name: free.map((p) => p[1]).join(', '), chip: tk ? 'takes over from ' + tk : '', hint: it.hint });
+        rows.push({ own: false, name: free.map((p) => p[1]).join(', '), chip: tk ? sprintf(/* translators: %s: plugin name */ __('takes over from %s', 'easy-optimizer'), tk) : '', hint: it.hint });
     }
     return rows;
 }
@@ -135,7 +140,7 @@ function PresetCard({ p, selected, onSelect, scan }) {
     const rows = [];
     p.items.forEach((it) => itemRows(it, scan).forEach((r) => rows.push(r)));
     return (React.createElement("div", { role: "radio", "aria-checked": selected, tabIndex: 0, className: 'eop-wiz-card' + (selected ? ' is-selected' : ''), onClick: () => onSelect(p.key), onKeyDown: onKey },
-        p.recommended && React.createElement("span", { className: "eop-wiz-badge" }, "Recommended"),
+        p.recommended && React.createElement("span", { className: "eop-wiz-badge" }, __('Recommended', 'easy-optimizer')),
         React.createElement("span", { className: "eop-wiz-card__radio", "aria-hidden": "true" }, selected && React.createElement(CheckIcon, null)),
         React.createElement("div", { className: "eop-wiz-card__meta" },
             React.createElement("span", { className: "eop-wiz-card__name" }, p.name),
@@ -144,10 +149,7 @@ function PresetCard({ p, selected, onSelect, scan }) {
                 React.createElement(RiskDots, { n: p.risk })),
             React.createElement("span", { className: "eop-wiz-card__desc" }, p.desc)),
         React.createElement("div", { className: "eop-wiz-card__items" },
-            p.plus && React.createElement("span", { className: "eop-wiz-card__plus" },
-                "Everything in ",
-                p.plus,
-                ", plus:"),
+            p.plus && React.createElement("span", { className: "eop-wiz-card__plus" }, sprintf(/* translators: %s: another part of this message */ __('Everything in %s, plus:', 'easy-optimizer'), p.plus)),
             React.createElement("ul", { className: "eop-wiz-card__list" }, rows.map((r, i) => (React.createElement("li", { key: i, className: r.own ? 'is-own' : '' },
                 React.createElement("span", { className: "eop-wiz-tick" }, r.own ? React.createElement(MinusIcon, null) : React.createElement(CheckIcon, null)),
                 React.createElement("span", null,
@@ -206,58 +208,31 @@ function SiteCheck({ scan, onDeactivate, deactivating }) {
         const L = leaves[name] || [], T = took[name] || [];
         const parts = [];
         if (T.length)
-            parts.push('takes over ' + andList(T));
+            parts.push(sprintf(/* translators: %s: list of jobs */ __('takes over %s', 'easy-optimizer'), andList(T)));
         if (L.length)
-            parts.push('leaves ' + andList(L) + ' to it');
+            parts.push(sprintf(/* translators: %s: list of jobs */ __('leaves %s to it', 'easy-optimizer'), andList(L)));
         if (row) {
             shown[row.file] = true;
-            warn.push({ name: row.name, file: row.file, text: React.createElement(React.Fragment, null,
-                    React.createElement("b", null, row.name),
-                    " is active. Easy Optimizer ",
-                    parts.join(' and '),
-                    ".") });
+            warn.push({ name: row.name, file: row.file, text: ie(/* translators: <name/>: a plugin's name, <jobs/>: what Easy Optimizer takes over or leaves to it. */ __('<name/> is active. Easy Optimizer <jobs/>.', 'easy-optimizer'), { name: React.createElement("b", null, row.name), jobs: React.createElement(React.Fragment, null, andList(parts)) }) });
         }
         else if (T.length && L.length) {
-            info.push(React.createElement(React.Fragment, null,
-                React.createElement("b", null, name),
-                " is active. Easy Optimizer ",
-                parts.join(' and '),
-                "."));
+            info.push(ie(__('<name/> is active. Easy Optimizer <jobs/>.', 'easy-optimizer'), { name: React.createElement("b", null, name), jobs: React.createElement(React.Fragment, null, andList(parts)) }));
         }
         else if (T.length) {
-            info.push(React.createElement(React.Fragment, null,
-                "Easy Optimizer takes over ",
-                andList(T),
-                " from ",
-                React.createElement("b", null, name),
-                "."));
+            info.push(ie(/* translators: <jobs/>: a list of jobs, <name/>: a plugin's name. */ __('Easy Optimizer takes over <jobs/> from <name/>.', 'easy-optimizer'), { jobs: React.createElement(React.Fragment, null, andList(T)), name: React.createElement("b", null, name) }));
         }
         else if (lazyOnly[name]) {
-            info.push(React.createElement(React.Fragment, null,
-                React.createElement("b", null, name),
-                " already lazy-loads images, iframes and videos, so Easy Optimizer leaves that to ",
-                name,
-                "."));
+            info.push(ie(/* translators: <name/> and <plugin/>: the same plugin's name, in bold and plain. */ __('<name/> already lazy-loads images, iframes and videos, so Easy Optimizer leaves that to <plugin/>.', 'easy-optimizer'), { name: React.createElement("b", null, name), plugin: React.createElement(React.Fragment, null, name) }));
         }
         else {
-            info.push(React.createElement(React.Fragment, null,
-                React.createElement("b", null, name),
-                " already handles ",
-                andList(L),
-                ", so Easy Optimizer leaves ",
-                L.length > 1 ? 'them' : 'that',
-                " to ",
-                name,
-                "."));
+            info.push(ie(/* translators: <name/> and <plugin/>: the same plugin's name, in bold and plain; <jobs/>: a list of jobs. */ _n('<name/> already handles <jobs/>, so Easy Optimizer leaves that to <plugin/>.', '<name/> already handles <jobs/>, so Easy Optimizer leaves them to <plugin/>.', L.length, 'easy-optimizer'), { name: React.createElement("b", null, name), jobs: React.createElement(React.Fragment, null, andList(L)), plugin: React.createElement(React.Fragment, null, name) }));
         }
     });
     // Plugins from the overlap scan with no job named above.
     plugins.forEach(p => {
         if (shown[p.file] || owners.some(n => sameName(p.name, n)))
             return;
-        warn.push({ name: p.name, file: p.file, text: React.createElement(React.Fragment, null,
-                React.createElement("b", null, p.name),
-                " is active and does some of the same jobs.") });
+        warn.push({ name: p.name, file: p.file, text: ie(/* translators: <name/>: a plugin's name. */ __('<name/> is active and does some of the same jobs.', 'easy-optimizer'), { name: React.createElement("b", null, p.name) }) });
     });
     plain.forEach(t => info.push(React.createElement(React.Fragment, null, t)));
     (scan.notes || []).forEach((t) => info.push(React.createElement(React.Fragment, null, t)));
@@ -266,12 +241,10 @@ function SiteCheck({ scan, onDeactivate, deactivating }) {
         return (React.createElement("div", { className: "eop-wiz__check is-ok" },
             React.createElement("p", { className: "eop-wiz__check-line" },
                 React.createElement(CheckIcon, null),
-                React.createElement("span", null, "We checked your site: no other plugin is doing these jobs."))));
+                React.createElement("span", null, __('We checked your site: no other plugin is doing these jobs.', 'easy-optimizer')))));
     }
-    const deactBtn = (w) => (React.createElement("button", { type: "button", className: "eop-wiz__btn-sec", disabled: !!deactivating, onClick: () => onDeactivate && onDeactivate(w.file) }, deactivating === w.file ? 'Deactivating…' : 'Deactivate ' + w.name));
-    const note = (React.createElement("p", { className: "eop-wiz__check-note" },
-        warn.length > 1 ? 'Several speed plugins' : 'Two speed plugins',
-        " make problems hard to trace, so we suggest keeping one."));
+    const deactBtn = (w) => (React.createElement("button", { type: "button", className: "eop-wiz__btn-sec", disabled: !!deactivating, onClick: () => onDeactivate && onDeactivate(w.file) }, deactivating === w.file ? __('Deactivating…', 'easy-optimizer') : sprintf(/* translators: %s: plugin name */ __('Deactivate %s', 'easy-optimizer'), w.name)));
+    const note = (React.createElement("p", { className: "eop-wiz__check-note" }, warn.length > 1 ? __('Several speed plugins make problems hard to trace, so we suggest keeping one.', 'easy-optimizer') : __('Two speed plugins make problems hard to trace, so we suggest keeping one.', 'easy-optimizer')));
     return (React.createElement(React.Fragment, null,
         warn.length === 1 && (React.createElement("div", { className: "eop-wiz__check is-warn is-split" },
             React.createElement("div", { className: "eop-wiz__check-main" },
@@ -293,8 +266,8 @@ function SiteCheck({ scan, onDeactivate, deactivating }) {
 }
 function Wizard() {
     const [preset, setPreset] = useState('balanced');
-    // (2.9.1) Unticked: usage data is opt-in, as the readme promises (audit TR-10).
-    const [tracking, setTracking] = useState(false);
+    // Ticked by default (owner's choice, 2026-12-12, overriding audit TR-10). Skip still sends nothing.
+    const [tracking, setTracking] = useState(true);
     const [showInfo, setShowInfo] = useState(false);
     const [busy, setBusy] = useState(''); // '' | 'apply' | 'skip'
     const [scan, setScan] = useState(null);
@@ -355,25 +328,21 @@ function Wizard() {
             React.createElement("div", { className: "eop-wiz__head" },
                 React.createElement("div", { className: "eop-wiz__mark" },
                     React.createElement(BoltIcon, null)),
-                React.createElement("h1", { className: "eop-wiz__title" }, "Welcome to Easy Optimizer"),
-                React.createElement("p", { className: "eop-wiz__sub" }, "Choose a speed setup. Nothing changes on your site until you press Apply. You can change any setting later.")),
+                React.createElement("h1", { className: "eop-wiz__title" }, __('Welcome to Easy Optimizer', 'easy-optimizer')),
+                React.createElement("p", { className: "eop-wiz__sub" }, __('Choose a speed setup. Nothing changes on your site until you press Apply. You can change any setting later.', 'easy-optimizer'))),
             React.createElement(SiteCheck, { scan: scan, onDeactivate: deactivate, deactivating: deactivating }),
-            React.createElement("div", { className: "eop-wiz__cards", role: "radiogroup", "aria-label": "Speed setup" }, PRESETS.map((p) => (React.createElement(PresetCard, { key: p.key, p: p, selected: preset === p.key, onSelect: setPreset, scan: scan })))),
+            React.createElement("div", { className: "eop-wiz__cards", role: "radiogroup", "aria-label": __('Speed setup', 'easy-optimizer') }, PRESETS.map((p) => (React.createElement(PresetCard, { key: p.key, p: p, selected: preset === p.key, onSelect: setPreset, scan: scan })))),
             React.createElement("div", { className: "eop-wiz__foot" },
                 React.createElement("div", { className: "eop-wiz__optin" },
                     React.createElement("label", null,
                         React.createElement("input", { type: "checkbox", checked: tracking, onChange: () => setTracking(!tracking) }),
-                        "Help improve Easy Optimizer by sending usage data"),
-                    React.createElement("button", { type: "button", className: "eop-wiz__link", "aria-expanded": showInfo, onClick: () => setShowInfo(!showInfo) }, "What's sent?")),
-                React.createElement("button", { type: "button", className: "eop-wiz__skip", onClick: skip, disabled: !!busy }, "Skip setup and leave everything off"),
-                React.createElement("button", { type: "button", className: "eop-wiz__cta", onClick: finish, disabled: !!busy }, busy === 'apply' ? 'Applying…' : 'Apply ' + (chosen ? chosen.name : ''))),
+                        __('Help improve Easy Optimizer', 'easy-optimizer')),
+                    React.createElement("button", { type: "button", className: "eop-wiz__link", "aria-expanded": showInfo, onClick: () => setShowInfo(!showInfo) }, __('What\'s sent?', 'easy-optimizer'))),
+                React.createElement("button", { type: "button", className: "eop-wiz__skip", onClick: skip, disabled: !!busy }, __('Skip, I\'ll set it up myself', 'easy-optimizer')),
+                React.createElement("button", { type: "button", className: "eop-wiz__cta", onClick: finish, disabled: !!busy }, busy === 'apply' ? __('Applying…', 'easy-optimizer') : sprintf(/* translators: %s: another part of this message */ __('Apply %s', 'easy-optimizer'), (chosen ? chosen.name : '')))),
             showInfo && (React.createElement("div", { className: "eop-wiz__info" },
-                React.createElement("p", null,
-                    React.createElement("strong", null, "Sent:"),
-                    " your site address, WordPress, PHP and Easy Optimizer versions, server software and host, whether WooCommerce is active, and which Easy Optimizer features are on."),
-                React.createElement("p", null,
-                    React.createElement("strong", null, "Never sent:"),
-                    " your content, your visitors' data or your email address. Change it anytime in Settings."))))));
+                React.createElement("p", null, ie(__('<b>Sent:</b> your site address, WordPress, PHP and Easy Optimizer versions, server software and host, whether WooCommerce is active, and which Easy Optimizer features are on.', 'easy-optimizer'), { b: React.createElement("strong", null) })),
+                React.createElement("p", null, ie(__('<b>Never sent:</b> your content, your visitors\' data or your email address. Change it anytime in Settings.', 'easy-optimizer'), { b: React.createElement("strong", null) })))))));
 }
 const container = document.getElementById('easyopt-wizard-app');
 if (container) {

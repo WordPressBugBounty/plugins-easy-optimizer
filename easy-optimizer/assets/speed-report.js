@@ -15,14 +15,23 @@
 	if (window.EasyOptSpeed) {
 		return;
 	}
+	// (audit 05) Translations come from wp.i18n (script deps include wp-i18n).
+	const { __, _n, sprintf } = wp.i18n;
+	// Dates and numbers follow the admin's language, not the browser's (I-07).
+	const LOC = (() => {
+		try {
+			const l = document.documentElement.lang;
+			if (l) { new Intl.DateTimeFormat(l); return l; }
+		} catch (e) { /* not a valid language tag */ }
+		return undefined;
+	})();
 
 	/* ─────────────── helpers ─────────────── */
 
 	const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 	const ic = (n, cls) => `<svg class="${cls || 'sr-ico'}" aria-hidden="true" focusable="false"><use href="#eop-i-${n}"></use></svg>`;
 	const now = () => Math.floor(Date.now() / 1000);
-	const fmtN = (n) => Math.round(n).toLocaleString();
-	const plural = (n, one, many) => (n === 1 ? one : many);
+	const fmtN = (n) => Math.round(n).toLocaleString(LOC);
 
 	function rest(base, nonce, method, path, body) {
 		// On plain permalinks the base already carries "?rest_route=".
@@ -36,14 +45,14 @@
 				let j = null;
 				try { j = JSON.parse(t); } catch (e) { /* not JSON */ }
 				if (!r.ok || !j) {
-					const err = new Error((j && j.message) || 'Something went wrong. Try again in a minute.');
+					const err = new Error((j && j.message) || __( 'Something went wrong. Try again in a minute.', 'easy-optimizer' ));
 					err.code = j && j.code;
 					err.data = j;
 					throw err;
 				}
 				return j;
 			}),
-			() => { throw new Error("Couldn't reach your site. Check your connection and try again."); }
+			() => { throw new Error(__( "Couldn't reach your site. Check your connection and try again.", 'easy-optimizer' )); }
 		);
 	}
 
@@ -68,7 +77,7 @@
 		}
 		const m = document.createElement('div');
 		m.className = 'sr-modal';
-		m.innerHTML = `<div class="sr-modal__box" role="dialog" aria-modal="true" aria-labelledby="srm-t"><button type="button" class="sr-modal__x" aria-label="Close">${ic('x')}</button><span class="sr-lock__ic">${ic('trend')}</span><h3 id="srm-t"></h3><p></p><div class="sr-modal__ft"><a class="sr-btn sr-btn--solid"></a><button type="button" class="sr-btn sr-btn--ghost">Not now</button></div></div>`;
+		m.innerHTML = `<div class="sr-modal__box" role="dialog" aria-modal="true" aria-labelledby="srm-t"><button type="button" class="sr-modal__x" aria-label="${__( 'Close', 'easy-optimizer' )}">${ic('x')}</button><span class="sr-lock__ic">${ic('trend')}</span><h3 id="srm-t"></h3><p></p><div class="sr-modal__ft"><a class="sr-btn sr-btn--solid"></a><button type="button" class="sr-btn sr-btn--ghost">${__( 'Not now', 'easy-optimizer' )}</button></div></div>`;
 		m.querySelector('h3').textContent = title;
 		m.querySelector('p').textContent = text;
 		const a = m.querySelector('a.sr-btn');
@@ -86,27 +95,27 @@
 
 	const D = (t) => new Date(t * 1000);
 	const dayOf = (s) => { const p = String(s).split('-'); return new Date(+p[0], +p[1] - 1, +p[2], 12); };
-	const fmtDay = (d) => d.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
-	const fmtShort = (d) => d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
-	const fmtTime = (d) => d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+	const fmtDay = (d) => d.toLocaleDateString(LOC, { weekday: 'short', day: 'numeric', month: 'short' });
+	const fmtShort = (d) => d.toLocaleDateString(LOC, { day: 'numeric', month: 'short' });
+	const fmtTime = (d) => d.toLocaleTimeString(LOC, { hour: '2-digit', minute: '2-digit' });
 	function ago(t) {
 		const s = now() - t;
-		if (s < 90) { return 'just now'; }
-		if (s < 3600) { return Math.round(s / 60) + ' min ago'; }
-		if (s < 86400) { const h = Math.round(s / 3600); return h + plural(h, ' hour ago', ' hours ago'); }
+		if (s < 90) { return __( 'just now', 'easy-optimizer' ); }
+		if (s < 3600) { return sprintf( /* translators: %s: number of minutes */ _n( '%s min ago', '%s min ago', Math.round(s / 60), 'easy-optimizer' ), Math.round(s / 60) ); }
+		if (s < 86400) { const h = Math.round(s / 3600); return sprintf( /* translators: %s: number of hours */ _n( '%s hour ago', '%s hours ago', h, 'easy-optimizer' ), h ); }
 		const d = Math.round(s / 86400);
-		if (d === 1) { return 'yesterday'; }
-		return d < 14 ? d + ' days ago' : 'on ' + fmtShort(D(t));
+		if (d === 1) { return __( 'yesterday', 'easy-optimizer' ); }
+		return d < 14 ? sprintf( /* translators: %s: number of days */ _n( '%s day ago', '%s days ago', d, 'easy-optimizer' ), d ) : sprintf( /* translators: %s: another part of this message */ __( 'on %s', 'easy-optimizer' ), fmtShort(D(t)) );
 	}
 	function nextTxt(t) {
 		if (!t) { return ''; }
-		return t <= now() + 300 ? 'in a few minutes' : fmtDay(D(t));
+		return t <= now() + 300 ? __( 'in a few minutes', 'easy-optimizer' ) : fmtDay(D(t));
 	}
 
 	/* ─────────────── status: colour + shape + word ─────────────── */
 
 	const MIN_COUNTRY = 20; // measured visits a country needs before the Real visitors tab lists it
-	const LABEL = { good: 'Good', needs: 'Needs work', poor: 'Poor' };
+	const LABEL = { good: __( 'Good', 'easy-optimizer' ), needs: __( 'Needs work', 'easy-optimizer' ), poor: __( 'Poor', 'easy-optimizer' ) };
 	const COL = { good: 'var(--sr-g)', needs: 'var(--sr-a)', poor: 'var(--sr-r)' };
 	const FG = { good: 'var(--sr-g-fg)', needs: 'var(--sr-a-fg)', poor: 'var(--sr-r-fg)' };
 	const scoreSt = (v) => (v >= 90 ? 'good' : v >= 50 ? 'needs' : 'poor');
@@ -119,41 +128,41 @@
 	const shape = (s) => `<i class="sr-shape sr-shape--${s}" aria-hidden="true"></i>`;
 	// (2.9.0) A lab metric over Google's "good" line, in a test that scored
 	// 90+: same orange as PageSpeed, a calmer word.
-	const labTag = (s, score) => stTag(s, s === 'needs' && Number(score) >= 90 ? 'Almost good' : '');
+	const labTag = (s, score) => stTag(s, s === 'needs' && Number(score) >= 90 ? __( 'Almost good', 'easy-optimizer' ) : '');
 	const stTag = (s, txt) => (s ? `<span class="sr-st sr-st--${s}">${shape(s)}${esc(txt || LABEL[s])}</span>` : '<span class="sr-soft">–</span>');
 	const pill = (v) => (v == null ? '<span class="sr-score sr-score--none">–</span>' : `<span class="sr-score sr-score--${scoreSt(v)}" title="${LABEL[scoreSt(v)]}">${shape(scoreSt(v))}${Number(v)}</span>`);
-	const sec = (v) => (v / 1000).toFixed(1) + ' s';
-	const FMT = { lcp: sec, fcp: sec, si: sec, tbt: (v) => Math.round(v) + ' ms', inp: (v) => Math.round(v) + ' ms', cls: (v) => (v / 1000).toFixed(2), ttfb: (v) => (v / 1000).toFixed(2) + ' s' };
+	const sec = (v) => sprintf( /* translators: %s: another part of this message */ __( '%s s', 'easy-optimizer' ), (v / 1000).toFixed(1) );
+	const FMT = { lcp: sec, fcp: sec, si: sec, tbt: (v) => sprintf( /* translators: %s: time in milliseconds */ __( '%s ms', 'easy-optimizer' ), Math.round(v) ), inp: (v) => sprintf( /* translators: %s: time in milliseconds */ __( '%s ms', 'easy-optimizer' ), Math.round(v) ), cls: (v) => (v / 1000).toFixed(2), ttfb: (v) => sprintf( /* translators: %s: another part of this message */ __( '%s s', 'easy-optimizer' ), (v / 1000).toFixed(2) ) };
 	const fmt = (k, v) => (v == null || isNaN(v) ? '–' : FMT[k](v));
 	// Score rows: [t, score, lcp, cls, tbt, fcp, si, source]. Visitor rows: [key, n, lcp, inp, cls, fcp, ttfb].
 	const RK = { lcp: 2, cls: 3, tbt: 4, fcp: 5, si: 6 };
 	const VK = { lcp: 2, inp: 3, cls: 4, fcp: 5, ttfb: 6 };
-	const DEVL = { mobile: 'Phone', desktop: 'Desktop' };
+	const DEVL = { mobile: __( 'Phone', 'easy-optimizer' ), desktop: __( 'Desktop', 'easy-optimizer' ) };
 	const LAB_META = [
-		{ k: 'lcp', name: 'LCP', long: 'Largest Contentful Paint', hint: 'Main content shows', w: '25%' },
-		{ k: 'tbt', name: 'TBT', long: 'Total Blocking Time', hint: 'Phone is busy', w: '30%' },
-		{ k: 'cls', name: 'CLS', long: 'Cumulative Layout Shift', hint: 'Layout jumps', w: '25%' },
-		{ k: 'fcp', name: 'FCP', long: 'First Contentful Paint', hint: 'First thing shows', w: '10%' },
-		{ k: 'si', name: 'SI', long: 'Speed Index', hint: 'Page fills in', w: '10%' },
+		{ k: 'lcp', name: 'LCP', long: __( 'Largest Contentful Paint', 'easy-optimizer' ), hint: __( 'Main content shows', 'easy-optimizer' ), w: '25%' },
+		{ k: 'tbt', name: 'TBT', long: __( 'Total Blocking Time', 'easy-optimizer' ), hint: __( 'Phone is busy', 'easy-optimizer' ), w: '30%' },
+		{ k: 'cls', name: 'CLS', long: __( 'Cumulative Layout Shift', 'easy-optimizer' ), hint: __( 'Layout jumps', 'easy-optimizer' ), w: '25%' },
+		{ k: 'fcp', name: 'FCP', long: __( 'First Contentful Paint', 'easy-optimizer' ), hint: __( 'First thing shows', 'easy-optimizer' ), w: '10%' },
+		{ k: 'si', name: 'SI', long: __( 'Speed Index', 'easy-optimizer' ), hint: __( 'Page fills in', 'easy-optimizer' ), w: '10%' },
 	];
 	const FIELD_META = [
-		{ k: 'lcp', name: 'LCP', long: 'Loading', hint: 'main content shows' },
-		{ k: 'inp', name: 'INP', long: 'Responsiveness', hint: 'taps get an answer' },
-		{ k: 'cls', name: 'CLS', long: 'Stability', hint: 'nothing jumps around' },
-		{ k: 'fcp', name: 'FCP', long: 'First paint', hint: 'first thing shows' },
-		{ k: 'ttfb', name: 'TTFB', long: 'Server response', hint: 'server answers' },
+		{ k: 'lcp', name: 'LCP', long: __( 'Loading', 'easy-optimizer' ), hint: __( 'main content shows', 'easy-optimizer' ) },
+		{ k: 'inp', name: 'INP', long: __( 'Responsiveness', 'easy-optimizer' ), hint: __( 'taps get an answer', 'easy-optimizer' ) },
+		{ k: 'cls', name: 'CLS', long: __( 'Stability', 'easy-optimizer' ), hint: __( 'nothing jumps around', 'easy-optimizer' ) },
+		{ k: 'fcp', name: 'FCP', long: __( 'First paint', 'easy-optimizer' ), hint: __( 'first thing shows', 'easy-optimizer' ) },
+		{ k: 'ttfb', name: 'TTFB', long: __( 'Server response', 'easy-optimizer' ), hint: __( 'server answers', 'easy-optimizer' ) },
 	];
 	const JOB_ERR = {
-		redirected_offsite: 'the page redirects to another site', blocked: "the address isn't public", load_failed: "the page didn't load",
-		psi_quota: 'Google is busy, try again later', timeout: 'it took too long', tests_used: 'no tests left today',
+		redirected_offsite: __( 'the page redirects to another site', 'easy-optimizer' ), blocked: __( "the address isn't public", 'easy-optimizer' ), load_failed: __( "the page didn't load", 'easy-optimizer' ),
+		psi_quota: __( 'Google is busy, try again later', 'easy-optimizer' ), timeout: __( 'it took too long', 'easy-optimizer' ), tests_used: __( 'no tests left today', 'easy-optimizer' ),
 	};
-	const jobErr = (c) => (/^http_\d{3}$/.test(c || '') ? 'the page returned ' + c.slice(5) : JOB_ERR[c] || (String(c || '').indexOf('lh_') === 0 ? "Google couldn't test it" : 'the test failed'));
+	const jobErr = (c) => (/^http_\d{3}$/.test(c || '') ? sprintf( /* translators: %s: HTTP status code */ __( 'the page returned %s', 'easy-optimizer' ), c.slice(5) ) : JOB_ERR[c] || (String(c || '').indexOf('lh_') === 0 ? __( "Google couldn't test it", 'easy-optimizer' ) : __( 'the test failed', 'easy-optimizer' )));
 
 	function ring(v, size, sw, o) {
 		o = o || {};
 		const r = (size - sw) / 2, c = 2 * Math.PI * r, s = scoreSt(v), h = size / 2;
 		const fs = o.fs || Math.round(size * (o.suffix ? 0.27 : 0.32));
-		return `<div class="sr-ring" style="width:${size}px;height:${size}px" role="img" aria-label="${esc(o.aria || 'Score ' + v + ', ' + LABEL[s])}"><svg width="${size}" height="${size}"><circle cx="${h}" cy="${h}" r="${r}" fill="none" style="stroke:#eef0f4" stroke-width="${sw}"/><circle cx="${h}" cy="${h}" r="${r}" fill="none" style="stroke:${COL[s]}" stroke-width="${sw}" stroke-linecap="round" stroke-dasharray="${(c * v / 100).toFixed(1)} ${c.toFixed(1)}"/></svg><div class="sr-ring__v" style="font-size:${fs}px;color:${FG[s]}">${v}${o.suffix || ''}</div></div>`;
+		return `<div class="sr-ring" style="width:${size}px;height:${size}px" role="img" aria-label="${esc(o.aria || sprintf( /* translators: %1$s: score, %2$s: rating, e.g. Good */ __( 'Score %1$s, %2$s', 'easy-optimizer' ), v, LABEL[s] ))}"><svg width="${size}" height="${size}"><circle cx="${h}" cy="${h}" r="${r}" fill="none" style="stroke:#eef0f4" stroke-width="${sw}"/><circle cx="${h}" cy="${h}" r="${r}" fill="none" style="stroke:${COL[s]}" stroke-width="${sw}" stroke-linecap="round" stroke-dasharray="${(c * v / 100).toFixed(1)} ${c.toFixed(1)}"/></svg><div class="sr-ring__v" style="font-size:${fs}px;color:${FG[s]}">${v}${o.suffix || ''}</div></div>`;
 	}
 	function spark(vals, w, h) {
 		w = w || 72; h = h || 24;
@@ -166,13 +175,13 @@
 		return `<svg class="sr-spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" aria-hidden="true"><path d="${d}" fill="none" style="stroke:${fell ? 'var(--sr-r)' : 'var(--sr-brand)'}" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${X(vals.length - 1).toFixed(1)}" cy="${Y(last).toFixed(1)}" r="3" style="fill:${COL[scoreSt(last)]};stroke:#fff" stroke-width="1.5"/></svg>`;
 	}
 	function deltaTxt(d, suffix) {
-		if (!d) { return suffix ? `<span class="sr-delta sr-delta--flat">no change ${esc(suffix)}</span>` : '<span class="sr-delta sr-delta--flat">±0</span>'; }
+		if (!d) { return suffix ? `<span class="sr-delta sr-delta--flat">${sprintf( /* translators: %s: a phrase, e.g. "since the test before" */ __( 'no change %s', 'easy-optimizer' ), esc(suffix) )}</span>` : '<span class="sr-delta sr-delta--flat">±0</span>'; }
 		return `<span class="sr-delta sr-delta--${d > 0 ? 'up' : 'down'}">${d > 0 ? '▲ +' : '▼ −'}${Math.abs(d)}</span>${suffix ? ' <span class="sr-soft">' + esc(suffix) + '</span>' : ''}`;
 	}
 	let TITLES = {}; // url → post title, from the last report
 	let MEMO = null, MEMO_SIG = ''; // (2.9.0) the last report on this page load, shown at once on the next open
 	function pageName(u, home) {
-		if (home) { return 'Home page'; }
+		if (home) { return __( 'Home page', 'easy-optimizer' ); }
 		if (TITLES[u]) { return TITLES[u]; }
 		let p = u, q = '';
 		try { const x = new URL(u); p = x.pathname; q = x.search; } catch (e) { /* keep */ }
@@ -186,9 +195,9 @@
 	}
 	let regionNames = null;
 	function country(cc) {
-		if (!cc || cc === 'XX' || cc === '(other)') { return cc === '(other)' ? 'Other countries' : 'Unknown'; }
+		if (!cc || cc === 'XX' || cc === '(other)') { return cc === '(other)' ? __( 'Other countries', 'easy-optimizer' ) : __( 'Unknown', 'easy-optimizer' ); }
 		try {
-			regionNames = regionNames || new Intl.DisplayNames(undefined, { type: 'region' });
+			regionNames = regionNames || new Intl.DisplayNames(LOC, { type: 'region' });
 			return regionNames.of(cc) || cc;
 		} catch (e) { return cc; }
 	}
@@ -306,12 +315,12 @@
 	const midSentence = (t) => (/^(You|Theme) /.test(t) ? t.charAt(0).toLowerCase() + t.slice(1) : t);
 	function eventText(type, label) {
 		switch (type) {
-			case 'plugin_activated': return label + ' turned on';
-			case 'plugin_deactivated': return label + ' turned off';
-			case 'theme_switched': return 'Theme changed to ' + label;
-			case 'core_updated': return 'WordPress updated to ' + label;
-			case 'eo_settings': return 'You changed Easy Optimizer: ' + label;
-			case 'pro_started': return 'Easy Optimizer Pro switched on';
+			case 'plugin_activated': return sprintf( /* translators: %s: setting name */ __( '%s turned on', 'easy-optimizer' ), label );
+			case 'plugin_deactivated': return sprintf( /* translators: %s: setting name */ __( '%s turned off', 'easy-optimizer' ), label );
+			case 'theme_switched': return sprintf( /* translators: %s: theme name */ __( 'Theme changed to %s', 'easy-optimizer' ), label );
+			case 'core_updated': return sprintf( /* translators: %s: WordPress version */ __( 'WordPress updated to %s', 'easy-optimizer' ), label );
+			case 'eo_settings': return sprintf( /* translators: %s: setting name */ __( 'You changed Easy Optimizer: %s', 'easy-optimizer' ), label );
+			case 'pro_started': return __( 'Easy Optimizer Pro switched on', 'easy-optimizer' );
 			default: return label || type;
 		}
 	}
@@ -370,6 +379,7 @@
 			destroy: () => {
 				S.alive = false;
 				clearTimeout(S.poll);
+				clearTimeout(S.tryPoll);
 				el.removeEventListener('click', onClick);
 				el.removeEventListener('change', onChange);
 				el.removeEventListener('keydown', onKey);
@@ -402,6 +412,7 @@
 			if (isPro(S.data)) {
 				S.jobs = (S.data.pending || []).map((j) => j.job);
 				if (S.jobs.length) { watchJobs(S); }
+				tryWatch(S);
 			}
 			if (!same || S.jobs.length) { render(S); }
 		}).catch((e) => {
@@ -416,7 +427,7 @@
 		S.charts = [];
 		let h;
 		if (!S.data) {
-			h = S.err ? errorCard(S.err) : '<div class="sr-card sr-loading"><span class="sr-spinner"></span>Loading Speed Insights…</div>';
+			h = S.err ? errorCard(S.err) : `<div class="sr-card sr-loading"><span class="sr-spinner"></span>${__( 'Loading Speed Insights…', 'easy-optimizer' )}</div>`;
 		} else if (S.data.tier === 'error') {
 			h = errorCard(S.data.message);
 		} else {
@@ -426,29 +437,29 @@
 		drawCharts(S.el);
 	}
 	function errorCard(msg) {
-		return `<div class="sr-card sr-errcard">${ic('warn')}<div><b>Couldn't load Speed Insights</b><p>${esc(msg)}</p><button type="button" class="sr-btn sr-btn--ghost sr-btn--sm" data-act="reload">Try again</button></div></div>`;
+		return `<div class="sr-card sr-errcard">${ic('warn')}<div><b>${__( 'Couldn\'t load Speed Insights', 'easy-optimizer' )}</b><p>${esc(msg)}</p><button type="button" class="sr-btn sr-btn--ghost sr-btn--sm" data-act="reload">${__( 'Try again', 'easy-optimizer' )}</button></div></div>`;
 	}
 
 	/* ── shared pieces ── */
 
 	function devSeg(S) {
-		return `<div class="sr-seg" role="group" aria-label="Device">${['mobile', 'desktop'].map((k) => `<button type="button" class="${S.dev === k ? 'on' : ''}" data-set="dev=${k}" aria-pressed="${S.dev === k}">${ic(k === 'mobile' ? 'phone' : 'desktop', 'sr-ico sr-ico--sm')}${DEVL[k]}</button>`).join('')}</div>`;
+		return `<div class="sr-seg" role="group" aria-label="${__( 'Device', 'easy-optimizer' )}">${['mobile', 'desktop'].map((k) => `<button type="button" class="${S.dev === k ? 'on' : ''}" data-set="dev=${k}" aria-pressed="${S.dev === k}">${ic(k === 'mobile' ? 'phone' : 'desktop', 'sr-ico sr-ico--sm')}${DEVL[k]}</button>`).join('')}</div>`;
 	}
 	function viewSeg(S) {
-		return `<div class="sr-seg" role="group" aria-label="View">${[['chart', 'Chart'], ['table', 'Table']].map((kv) => `<button type="button" class="${S.cv === kv[0] ? 'on' : ''}" data-set="cv=${kv[0]}" aria-pressed="${S.cv === kv[0]}">${kv[1]}</button>`).join('')}</div>`;
+		return `<div class="sr-seg" role="group" aria-label="${__( 'View', 'easy-optimizer' )}">${[['chart', __( 'Chart', 'easy-optimizer' )], ['table', __( 'Table', 'easy-optimizer' )]].map((kv) => `<button type="button" class="${S.cv === kv[0] ? 'on' : ''}" data-set="cv=${kv[0]}" aria-pressed="${S.cv === kv[0]}">${kv[1]}</button>`).join('')}</div>`;
 	}
 	function seg(S, key, label, list) {
 		return `<div class="sr-seg" role="group" aria-label="${esc(label)}">${list.map((kv) => `<button type="button" class="${S[key] === kv[0] ? 'on' : ''}" data-set="${key}=${kv[0]}" aria-pressed="${S[key] === kv[0]}">${kv[1]}</button>`).join('')}</div>`;
 	}
 	function proBtn(label, cls) {
-		return `<button type="button" class="sr-btn ${cls || 'sr-btn--solid'}" data-act="pro">${esc(label || 'Try Pro free for 14 days')}</button>`;
+		return `<button type="button" class="sr-btn ${cls || 'sr-btn--solid'}" data-act="pro">${esc(label || __( 'Try Pro free for 14 days', 'easy-optimizer' ))}</button>`;
 	}
 	/* ── examples for free sites ──
 	 * The blocks a Pro site sees, drawn with sample numbers, faded under a
 	 * lock card and marked "Example". Never the site's own data; the faded
 	 * copy is inert, so nothing in it can be clicked or focused. */
 
-	const exTag = '<span class="sr-tag sr-tag--ex" title="Sample numbers, not your site">Example</span>';
+	const exTag = `<span class="sr-tag sr-tag--ex" title="${__( 'Sample numbers, not your site', 'easy-optimizer' )}">${__( 'Example', 'easy-optimizer' )}</span>`;
 	function exLock(ghost, box, cls) {
 		return `<div class="sr-lock sr-lock--ex${cls ? ' ' + cls : ''}"><div class="sr-lock__ghost" aria-hidden="true" inert>${ghost}</div><div class="sr-lock__msg"><div class="sr-lock__box">${box}</div></div></div>`;
 	}
@@ -472,7 +483,7 @@
 			page('/product/example-product/', [87, 88, 89, 89, 90, 91, 90, 91, 91, 91, 90, 91], [98, 98, 98, 99, 99, 99, 98, 99, 99, 99, 99, 99]),
 			page('/blog/example-post/', [86, 88, 89, 90, 90, 91, 90, 91, 91, 91, 90, 91], [98, 98, 99, 99, 99, 99, 99, 99, 99, 99, 99, 99]),
 		];
-		const events = [[last - 7 * wk - 3 * 86400, 'eo_settings', 'Delay JavaScript on'], [last - 3 * wk - 2 * 86400, 'plugin_updated', 'WooCommerce updated']];
+		const events = [[last - 7 * wk - 3 * 86400, 'eo_settings', __( 'Delay JavaScript on', 'easy-optimizer' )], [last - 3 * wk - 2 * 86400, 'plugin_updated', __( 'WooCommerce updated', 'easy-optimizer' )]];
 		// Real visitors. Rows: [key, measured visits, lcp, inp, cls, fcp, ttfb].
 		const ymd = (i) => { const x = new Date(); x.setHours(12, 0, 0, 0); x.setDate(x.getDate() - i); return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); };
 		const daily = (b, n) => {
@@ -504,21 +515,95 @@
 
 	/* ── fixes, from the latest test's findings ── */
 
+	// (audit 06) Settings Try it can switch on (EasyOpt_Try_It::allowed()).
+	const TRY_OPTS = ['easyopt_delay_js', 'easyopt_lcp_preload', 'easyopt_unused_css', 'easyopt_add_missing_dims', 'easyopt_font_display_swap', 'easyopt_preconnect', 'easyopt_lazy_images'];
+	const TRY_NAMES = {
+		easyopt_delay_js: __( 'Delay JavaScript', 'easy-optimizer' ),
+		easyopt_lcp_preload: __( 'Preload main image (LCP)', 'easy-optimizer' ),
+		easyopt_unused_css: __( 'Reduce unused CSS', 'easy-optimizer' ),
+		easyopt_add_missing_dims: __( 'Add missing image dimensions', 'easy-optimizer' ),
+		easyopt_font_display_swap: __( 'Font display swap', 'easy-optimizer' ),
+		easyopt_preconnect: __( 'Preconnect', 'easy-optimizer' ),
+		easyopt_lazy_images: __( 'Lazy load images', 'easy-optimizer' ),
+	};
+	const tryRunning = (t) => !!t && ['before', 'wait', 'after'].indexOf(t.step) !== -1;
+	// Where a try stands, in place of its tip.
+	function tryBlock(t) {
+		const name = esc(TRY_NAMES[t.opt] || t.opt);
+		const run = (txt, pct) => `<div class="sr-try is-run" role="status"><div class="sr-try__line"><span class="sr-spinner"></span><span>${txt}</span></div><div class="sr-try__bar"><i style="width:${pct}%"></i></div></div>`;
+		if (t.step === 'before') { return run(sprintf( /* translators: %s: setting name */ __( 'Trying %s: testing the page as it is now (test 1 of 2)…', 'easy-optimizer' ), name ), 25); }
+		if (t.step === 'wait') { return run(sprintf( /* translators: %s: setting name */ __( 'Trying %s: switched on, testing the page in a minute…', 'easy-optimizer' ), name ), 55); }
+		if (t.step === 'after') { return run(sprintf( /* translators: %s: setting name */ __( 'Trying %s: testing the page with it on…', 'easy-optimizer' ), name ), 80); }
+		const ok = `<button type="button" class="sr-btn sr-btn--ghost sr-btn--sm" data-act="tryclear">${__( 'OK', 'easy-optimizer' )}</button>`;
+		const scores = t.base != null && t.res != null ? ` (${t.base} → ${t.res})` : '';
+		if (t.step === 'kept') {
+			const watch = t.watch > now() ? ' ' + sprintf( /* translators: %s: a time, e.g. 14:30 tomorrow */ __( 'Real visitors are watched for new script errors until %s; if any show up, it is put back.', 'easy-optimizer' ), fmtDay(D(t.watch)) + ' ' + fmtTime(D(t.watch)) ) : '';
+			return `<div class="sr-try is-ok"><span><b>${sprintf( /* translators: %1$s: setting name, %2$s: points gained, e.g. +6 */ __( 'Kept %1$s: %2$s on phone', 'easy-optimizer' ), name, '+' + (t.res - t.base) )}</b>${esc(scores)}.${esc(watch)}</span><span class="sr-try__acts"><button type="button" class="sr-btn sr-btn--ghost sr-btn--sm" data-act="tryundo">${__( 'Undo', 'easy-optimizer' )}</button>${ok}</span></div>`;
+		}
+		let why;
+		if (t.step === 'undone') { why = sprintf( /* translators: %s: setting name */ __( '%s is off again, as it was before.', 'easy-optimizer' ), name ); }
+		else if (t.step === 'failed') { why = sprintf( /* translators: %s: setting name */ __( 'Couldn\'t finish trying %s: the speed test didn\'t complete. The setting is as it was.', 'easy-optimizer' ), name ); }
+		else if (t.why === 'shift') { why = sprintf( /* translators: %s: setting name */ __( 'Put back %s. The layout shifted more with it on, so it is off again.', 'easy-optimizer' ), name ); }
+		else if (t.why === 'errors') { why = sprintf( /* translators: %s: setting name */ __( 'Put back %s. Visitors\' browsers reported new script errors after it was switched on.', 'easy-optimizer' ), name ); }
+		else { why = sprintf( /* translators: %1$s: setting name, %2$s: scores, e.g. (78 → 79) */ __( 'Put back %1$s. The phone score didn\'t go up enough%2$s, so it is off again. Nothing else changed.', 'easy-optimizer' ), name, scores ); }
+		return `<div class="sr-try"><span>${esc(why)}</span><span class="sr-try__acts">${ok}</span></div>`;
+	}
+
 	function fixCard(S, rows, src) {
 		const settings = (S.o.getSettings && S.o.getSettings()) || {};
-		const items = (rows || []).filter((r) => r.state !== 'enable' || !r.opt || Number(settings[r.opt]) !== 1).slice(0, 3);
-		let body;
+		const d = S.data, pro = isPro(d), tr = d.try || null, can = d.try_opts || TRY_OPTS, busy = tryRunning(tr);
+		const items = (rows || []).filter((r) => (r.state !== 'enable' || !r.opt || Number(settings[r.opt]) !== 1) && !(tr && r.opt === tr.opt)).slice(0, 3);
+		const tryBtn = (r) => {
+			if (r.state !== 'enable' || !r.opt || can.indexOf(r.opt) === -1) { return ''; }
+			return pro
+				? `<button type="button" class="sr-btn sr-btn--solid sr-btn--sm" data-act="try" data-opt="${esc(r.opt)}"${busy ? ' disabled' : ''} title="${esc(__( 'Switch it on, test the page, and keep it only if the score goes up.', 'easy-optimizer' ))}">${__( 'Try it', 'easy-optimizer' )}</button>`
+				: `<button type="button" class="sr-btn sr-btn--ghost sr-btn--sm" data-act="pro">${__( 'Try it', 'easy-optimizer' )} <span class="sr-tag sr-tag--pro">${__( 'Pro', 'easy-optimizer' )}</span></button>`;
+		};
+		let body = tr ? tryBlock(tr) : '';
 		if (!items.length) {
-			body = `<p class="sr-muted sr-small">${src ? 'Nothing left that Easy Optimizer can fix on this page. What remains is your theme, your plugins or your host.' : 'Run a test to see what is slowing the page down.'}</p>`;
+			body += tr ? '' : `<p class="sr-muted sr-small">${src ? __( 'Nothing left that Easy Optimizer can fix on this page. What remains is your theme, your plugins or your host.', 'easy-optimizer' ) : __( 'Run a test to see what is slowing the page down.', 'easy-optimizer' )}</p>`;
 		} else {
-			body = items.map((r, i) => {
+			body += items.map((r, i) => {
 				const chips = (r.metrics || []).map((m) => `<span class="sr-tag">${esc(m)}</span>`).join('');
-				const save = r.display || (r.savings_ms > 0 ? (r.savings_ms >= 1000 ? 'about ' + (r.savings_ms / 1000).toFixed(1) + ' s' : 'about ' + Math.round(r.savings_ms) + ' ms') : '');
+				const save = r.display || (r.savings_ms > 0 ? (r.savings_ms >= 1000 ? sprintf( /* translators: %s: another part of this message */ __( 'about %s s', 'easy-optimizer' ), (r.savings_ms / 1000).toFixed(1) ) : sprintf( /* translators: %s: time saved, in milliseconds */ __( 'about %s ms', 'easy-optimizer' ), Math.round(r.savings_ms) )) : '');
 				const note = (r.state === 'tune' || r.video) && r.note ? `<p>${esc(r.note)}</p>` : '';
-				return `<div class="sr-fix"><span class="sr-fix__n">${i + 1}</span><div class="sr-fix__t"><b>${esc(r.title)}</b>${note}<div class="sr-impact"><button type="button" class="sr-btn sr-btn--soft sr-btn--sm" data-act="nav" data-tab="${esc(r.tab || '')}" data-sub="${esc(r.sub || '')}">${esc(r.label || 'Open settings')}</button>${chips}${save ? `<span class="sr-soft sr-small">${esc(save)}</span>` : ''}</div></div></div>`;
+				return `<div class="sr-fix"><span class="sr-fix__n">${i + 1}</span><div class="sr-fix__t"><b>${esc(r.title)}</b>${note}<div class="sr-impact">${pro ? tryBtn(r) : ''}<button type="button" class="sr-btn sr-btn--soft sr-btn--sm" data-act="nav" data-tab="${esc(r.tab || '')}" data-sub="${esc(r.sub || '')}">${esc(r.label || __( 'Open settings', 'easy-optimizer' ))}</button>${pro ? '' : tryBtn(r)}${chips}${save ? `<span class="sr-soft sr-small">${esc(save)}</span>` : ''}</div></div></div>`;
 			}).join('');
 		}
-		return `<div class="sr-card" id="sr-fix"><div class="sr-card__hd"><h3>What to fix next</h3>${src ? `<p>${esc(src)} Each one is a setting you already have.</p>` : ''}</div>${body}</div>`;
+		return `<div class="sr-card" id="sr-fix"><div class="sr-card__hd"><h3>${__( 'What to fix next', 'easy-optimizer' )}</h3>${src ? `<p>${sprintf( /* translators: %s: a sentence saying where the tips come from */ __( '%s Each one is a setting you already have.', 'easy-optimizer' ), esc(src) )}</p>` : ''}</div>${body}</div>`;
+	}
+
+	/* ── (audit 06 E7) script errors from real visitors ── */
+
+	function errorsCard(S) {
+		const d = S.data, x = d.js_errors;
+		if (!isPro(d) || !x) { return ''; }
+		const k = Number(x.sample) || 4;
+		const items = x.items || [], learned = x.learned || [];
+		let body = '';
+		if (!x.delay) {
+			body = `<p class="sr-muted sr-small">${__( 'Delay JavaScript is off, so there is nothing to watch: errors are collected only on pages where it runs.', 'easy-optimizer' )}</p>`;
+		} else if (!items.length && !learned.length) {
+			body = `<p class="sr-muted sr-small">${__( 'No script errors from visitors in the last 14 days.', 'easy-optimizer' )}</p>`;
+		}
+		const fname = (f) => (f === 'inline' || !f ? __( 'A script in the page', 'easy-optimizer' ) : String(f).split('/').pop());
+		body += items.map((it, i) => {
+			const visits = it.n * k;
+			let where = sprintf( /* translators: %s: number of visits */ _n( 'about %s visit', 'about %s visits', visits, 'easy-optimizer' ), fmtN(visits) );
+			where += ' · ' + (it.pages > 1 ? sprintf( /* translators: %s: number of pages */ _n( '%s page', '%s pages', it.pages, 'easy-optimizer' ), it.pages ) : it.page);
+			if (it.n >= 4 && it.mob / it.n >= 0.6) { where += ' · ' + __( 'mostly phones', 'easy-optimizer' ); }
+			const fix = it.fix
+				? `<button type="button" class="sr-btn sr-btn--solid sr-btn--sm" data-act="errapply" data-key="${esc(it.key)}">${esc(it.fix.kind === 'jquery' ? __( 'Load jQuery without delay', 'easy-optimizer' ) : sprintf( /* translators: %s: a script name, e.g. swiper */ __( 'Exclude %s from Delay JavaScript', 'easy-optimizer' ), it.fix.kw ))}</button><span class="sr-tag">${__( 'Suggested', 'easy-optimizer' )}</span>`
+				: `<button type="button" class="sr-btn sr-btn--soft sr-btn--sm" data-act="nav" data-tab="optimization" data-sub="js">${__( 'Open Delay JavaScript', 'easy-optimizer' )}</button>`;
+			return `<div class="sr-fix"><span class="sr-fix__n">${i + 1}</span><div class="sr-fix__t"><b>${esc(fname(it.file))}</b><p>"${esc(it.msg)}" · ${esc(where)}</p><div class="sr-impact">${fix}<button type="button" class="sr-btn sr-btn--ghost sr-btn--sm" data-act="errdismiss" data-key="${esc(it.key)}">${__( 'Not a problem', 'easy-optimizer' )}</button></div></div></div>`;
+		}).join('');
+		body += learned.map((l) => {
+			const what = l.kind === 'jquery' ? __( 'jQuery and WordPress core scripts', 'easy-optimizer' ) : l.kw;
+			const note = l.since ? sprintf( /* translators: %s: when, e.g. 2 hours ago */ __( 'The error was seen again %s, so it may have another cause.', 'easy-optimizer' ), ago(l.since) ) : __( 'No errors from it since.', 'easy-optimizer' );
+			return `<div class="sr-fix"><span class="sr-fix__n sr-fix__n--ok">✓</span><div class="sr-fix__t"><b>${esc(sprintf( /* translators: %1$s: script name, %2$s: when, e.g. 2 days ago */ __( '%1$s, kept out of Delay JavaScript %2$s', 'easy-optimizer' ), what, ago(l.at) ))}</b><p>${esc(note)}${l.auto ? ' ' + esc(__( 'Added for you.', 'easy-optimizer' )) : ''}</p><div class="sr-impact"><button type="button" class="sr-btn sr-btn--ghost sr-btn--sm" data-act="errundo" data-key="${esc(l.key)}">${__( 'Undo', 'easy-optimizer' )}</button><span class="sr-tag sr-tag--g">${__( 'Fixed', 'easy-optimizer' )}</span></div></div></div>`;
+		}).join('');
+		const auto = x.delay ? `<div class="sr-errauto"><label><input type="checkbox" data-act="errauto"${x.auto ? ' checked' : ''}> ${__( 'Add exclusions for me when a script breaks a page', 'easy-optimizer' )}</label><span class="sr-muted sr-small">${__( 'You get an email each time, and Undo is one click.', 'easy-optimizer' )}</span></div>` : '';
+		return `<div class="sr-card"><div class="sr-card__hd"><h3>${__( 'JavaScript errors from real visitors', 'easy-optimizer' )}</h3><span class="sr-tag sr-tag--pro">${__( 'Pro', 'easy-optimizer' )}</span><span class="sp"></span><span class="sr-muted sr-small">${__( 'Last 14 days · pages where Delay JavaScript runs', 'easy-optimizer' )}</span></div>${body}${auto}<p class="sr-soft sr-small" style="margin:12px 0 0">${__( 'Only the error message, the script\'s file name and the page address are collected, from the visits real-visitor tracking measures, and they stay on this site.', 'easy-optimizer' )}</p></div>`;
 	}
 
 	/* ── alerts, written as sentences ── */
@@ -528,17 +613,17 @@
 		const p = d.prefs || { alerts: 1, drop: 8, retest: 1, retest_delay: 3600, monthly: 1, home: 'weekly' };
 		const dis = pro ? '' : ' disabled';
 		const email = p.email || d.email || '';
-		const tg = (key, on, lock) => `<button type="button" class="sr-tg${on ? ' on' : ''}" role="switch" aria-checked="${!!on}" data-pref="${key}"${!pro || lock ? ' disabled' : ''}><span class="screen-reader-text">On</span></button>`;
+		const tg = (key, on, lock) => `<button type="button" class="sr-tg${on ? ' on' : ''}" role="switch" aria-checked="${!!on}" data-pref="${key}"${!pro || lock ? ' disabled' : ''}><span class="screen-reader-text">${__( 'On', 'easy-optimizer' )}</span></button>`;
 		const sel = (key, val, list, label) => `<select class="sr-select" data-pref="${key}" aria-label="${esc(label)}"${dis}>${list.map((kv) => `<option value="${kv[0]}"${String(val) === String(kv[0]) ? ' selected' : ''}>${kv[1]}</option>`).join('')}</select>`;
 		const line = (toggle, html, lock) => `<div class="b-line">${toggle || '<span class="b-line__sp"></span>'}<div>${html}${lock ? `<div class="sr-locknote">${ic('lock', 'sr-ico sr-ico--sm')} ${esc(lock)}</div>` : ''}</div></div>`;
-		let h = line(tg('alerts', pro && p.alerts), `Email <input type="email" class="sr-input" data-pref="email" value="${esc(email)}" placeholder="you@example.com" aria-label="Email address"${dis}> when the phone score drops ${sel('drop', p.drop, [['5', '5'], ['8', '8'], ['12', '12']], 'Points')} points or more.`);
-		h += line(tg('retest', pro && p.retest), `Test again ${sel('retest_delay', p.retest_delay, [['3600', 'an hour'], ['10800', '3 hours']], 'Delay')} after a plugin or theme updates.`);
-		h += line(tg('monthly', paid && p.monthly, !paid), 'Send me a monthly summary on the first Monday.', d.tier === 'trial' ? 'Paid Pro only.' : '');
+		let h = line(tg('alerts', pro && p.alerts), `${__( 'Email', 'easy-optimizer' )} <input type="email" class="sr-input" data-pref="email" value="${esc(email)}" placeholder="${__( 'you@example.com', 'easy-optimizer' )}" aria-label="${__( 'Email address', 'easy-optimizer' )}"${dis}> ${sprintf( /* translators: %s: another part of this message */ __( 'when the phone score drops %s points or more.', 'easy-optimizer' ), sel('drop', p.drop, [['5', '5'], ['8', '8'], ['12', '12']], __( 'Points', 'easy-optimizer' )) )}`);
+		h += line(tg('retest', pro && p.retest), sprintf( /* translators: %s: another part of this message */ __( 'Test again %s after a plugin or theme updates.', 'easy-optimizer' ), sel('retest_delay', p.retest_delay, [['3600', __( 'an hour', 'easy-optimizer' )], ['10800', __( '3 hours', 'easy-optimizer' )]], __( 'Delay', 'easy-optimizer' )) ));
+		h += line(tg('monthly', paid && p.monthly, !paid), __( 'Send me a monthly summary on the first Monday.', 'easy-optimizer' ), d.tier === 'trial' ? __( 'Paid Pro only.', 'easy-optimizer' ) : '');
 		if (paid) {
-			h += line('', `Test the home page ${sel('home', p.home, [['weekly', 'every Monday'], ['daily', 'every day']], 'Home page schedule')}. Other pages are tested every Monday.`);
+			h += line('', sprintf( /* translators: %s: another part of this message */ __( 'Test the home page %s. Other pages are tested every Monday.', 'easy-optimizer' ), sel('home', p.home, [['weekly', __( 'every Monday', 'easy-optimizer' )], ['daily', __( 'every day', 'easy-optimizer' )]], __( 'Home page schedule', 'easy-optimizer' )) ));
 		}
-		const foot = pro ? '' : (d.tier === 'ended' ? proBtn('Keep Pro', 'sr-btn--solid sr-btn--sm') : `<button type="button" class="sr-btn sr-btn--soft sr-btn--sm" data-act="pro">${ic('lock', 'sr-ico sr-ico--sm')}See what Pro adds</button>`);
-		return `<div class="sr-card" id="sr-alerts"><div class="sr-card__hd"><h3>Tell me when…</h3>${pro ? '' : '<span class="sr-tag sr-tag--pro">Pro</span>'}</div><div class="b-sentence">${h}</div>${foot ? `<div style="margin-top:10px">${foot}</div>` : ''}</div>`;
+		const foot = pro ? '' : (d.tier === 'ended' ? proBtn(__( 'Keep Pro', 'easy-optimizer' ), 'sr-btn--solid sr-btn--sm') : `<button type="button" class="sr-btn sr-btn--soft sr-btn--sm" data-act="pro">${ic('lock', 'sr-ico sr-ico--sm')}${__( 'See what Pro adds', 'easy-optimizer' )}</button>`);
+		return `<div class="sr-card" id="sr-alerts"><div class="sr-card__hd"><h3>${__( 'Tell me when…', 'easy-optimizer' )}</h3>${pro ? '' : `<span class="sr-tag sr-tag--pro">${__( 'Pro', 'easy-optimizer' )}</span>`}</div><div class="b-sentence">${h}</div>${foot ? `<div style="margin-top:10px">${foot}</div>` : ''}</div>`;
 	}
 	function savePrefs(S) {
 		const out = {};
@@ -551,13 +636,13 @@
 			}
 		});
 		if (out.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(out.email)) {
-			S.toast("That email address doesn't look right.", 'error');
+			S.toast(__( "That email address doesn't look right.", 'easy-optimizer' ), 'error');
 			return;
 		}
 		['drop', 'retest_delay'].forEach((k) => { if (k in out) { out[k] = Number(out[k]); } });
 		S.api('POST', '/speed/prefs', { prefs: out }).then((r) => {
 			S.data.prefs = Object.assign({}, S.data.prefs || {}, out);
-			S.toast(r.message || 'Saved.', 'ok');
+			S.toast(r.message || __( 'Saved.', 'easy-optimizer' ), 'ok');
 		}).catch((e) => S.toast(e.message, 'error'));
 	}
 
@@ -568,19 +653,19 @@
 		return ps[S.pg] || ps[0] || { url: S.data.home, home: true, mobile: [], desktop: [] };
 	}
 	function sourceLabel(S, src, home) {
-		if (src === 'manual') { return 'Your test'; }
-		if (src === 'event') { return 'Test after a change'; }
-		if (src === 'confirm') { return 'Re-test'; }
-		if (S.data.tier === 'trial') { return 'Scheduled check'; }
-		return home && (S.data.prefs || {}).home === 'daily' ? 'Daily test' : 'Weekly test';
+		if (src === 'manual') { return __( 'Your test', 'easy-optimizer' ); }
+		if (src === 'event') { return __( 'Test after a change', 'easy-optimizer' ); }
+		if (src === 'confirm') { return __( 'Re-test', 'easy-optimizer' ); }
+		if (S.data.tier === 'trial') { return __( 'Scheduled check', 'easy-optimizer' ); }
+		return home && (S.data.prefs || {}).home === 'daily' ? __( 'Daily test', 'easy-optimizer' ) : __( 'Weekly test', 'easy-optimizer' );
 	}
 	function refScore(S, dev) {
 		const d = S.data;
 		if (d.tier === 'trial' && d.before_pro && d.before_pro[dev] != null) {
-			return { v: Number(d.before_pro[dev]), label: 'Before Pro', since: 'since Pro switched on' };
+			return { v: Number(d.before_pro[dev]), label: __( 'Before Pro', 'easy-optimizer' ), since: __( 'since Pro switched on', 'easy-optimizer' ) };
 		}
 		if (d.before && d.before[dev] != null) {
-			return { v: Number(d.before[dev]), label: 'Before Easy Optimizer', since: 'since Easy Optimizer' };
+			return { v: Number(d.before[dev]), label: __( 'Before Easy Optimizer', 'easy-optimizer' ), since: __( 'since Easy Optimizer', 'easy-optimizer' ) };
 		}
 		return null;
 	}
@@ -593,32 +678,32 @@
 		const d = S.data;
 		if (!isPro(d)) {
 			const f = d.free || {};
-			return f.own_key ? '' : `${Number(f.manual_left) || 0} of ${Number(f.manual_limit) || 3} left today`;
+			return f.own_key ? '' : sprintf( /* translators: %1$s: tests left today, %2$s: tests allowed a day */ __( '%1$s of %2$s left today', 'easy-optimizer' ), Number(f.manual_left) || 0, Number(f.manual_limit) || 3 );
 		}
 		const t = d.tests || { used: 0, limit: 10 };
-		return `${Math.max(0, Number(t.limit) - Number(t.used)) || 0} of ${Number(t.limit) || 0} left today`;
+		return sprintf( /* translators: %1$s: another part of this message, %2$s: tests allowed a day */ __( '%1$s of %2$s left today', 'easy-optimizer' ), Math.max(0, Number(t.limit) - Number(t.used)) || 0, Number(t.limit) || 0 );
 	}
 
 	function filters(S) {
 		const d = S.data, pro = isPro(d), page = curPage(S);
 		let h = `<div class="sr-filters">${devSeg(S)}`;
 		if (pro && (d.pages || []).length > 1) {
-			h += `<select class="sr-select" data-sel="pg" aria-label="Page">${d.pages.map((p, i) => `<option value="${i}"${S.pg === i ? ' selected' : ''}>${esc(pageName(p.url, p.home))}</option>`).join('')}</select>`;
+			h += `<select class="sr-select" data-sel="pg" aria-label="${__( 'Page', 'easy-optimizer' )}">${d.pages.map((p, i) => `<option value="${i}"${S.pg === i ? ' selected' : ''}>${esc(pageName(p.url, p.home))}</option>`).join('')}</select>`;
 		}
 		h += '<span class="sp"></span>';
 		const running = S.jobs.length || S.freeRun;
 		if (pro) {
 			const nx = page.home ? (d.next && d.next.home) : (d.next && d.next.pages);
-			if (nx && !running) { h += `<span class="sr-next">${ic('calendar', 'sr-ico sr-ico--sm')}Next test ${esc(nextTxt(nx))}</span>`; }
+			if (nx && !running) { h += `<span class="sr-next">${ic('calendar', 'sr-ico sr-ico--sm')}${sprintf( /* translators: %s: another part of this message */ __( 'Next test %s', 'easy-optimizer' ), esc(nextTxt(nx)) )}</span>`; }
 		}
 		if (running) {
 			h += `<span class="sr-next sr-next--busy"><span class="sr-spinner"></span>${S.freeRun ? 'Testing your site, 1 to 2 minutes' : 'Testing now, about a minute'}</span>`;
 		} else if (d.tier === 'free' && freeOut(d)) {
 			// (2.9.0) Out of free tests: the Pro ask instead of a Run button
 			// that could only fail. Soft: the page's solid Pro button is in a lock card.
-			h += `<span class="sr-soft sr-small"><b>No free tests left today.</b> Pro gives you 10 a day.</span><button type="button" class="sr-btn sr-btn--soft sr-btn--sm" data-act="pro">Try Pro free</button>`;
+			h += `<span class="sr-soft sr-small"><b>${__( 'No free tests left today.', 'easy-optimizer' )}</b> ${__( 'Pro gives you 10 a day.', 'easy-optimizer' )}</span><button type="button" class="sr-btn sr-btn--soft sr-btn--sm" data-act="pro">${__( 'Try Pro free', 'easy-optimizer' )}</button>`;
 		} else if (pro || d.tier === 'free') {
-			h += `<button type="button" class="sr-btn sr-btn--ghost sr-btn--sm" data-act="runtest">${ic('refresh', 'sr-ico sr-ico--sm')}Run test now</button>`;
+			h += `<button type="button" class="sr-btn sr-btn--ghost sr-btn--sm" data-act="runtest">${ic('refresh', 'sr-ico sr-ico--sm')}${__( 'Run test now', 'easy-optimizer' )}</button>`;
 			const left = testsLeft(S);
 			if (left) { h += `<span class="sr-soft sr-small">${left}</span>`; }
 		}
@@ -629,28 +714,28 @@
 		const d = S.data;
 		if (d.tier === 'free') {
 			const a = freeResult(S, 'mobile');
-			return `<div class="sr-strip sr-strip--free"><span class="dot"></span><span>${a ? `<b>Your latest test</b> · ${esc(fmtDay(D(a.tested_at)))}, ${esc(fmtTime(D(a.tested_at)))} · run from the dashboard` : '<b>No test yet.</b> Run one to see your scores.'}</span></div>`;
+			return `<div class="sr-strip sr-strip--free"><span class="dot"></span><span>${a ? `<b>${__( 'Your latest test', 'easy-optimizer' )}</b> ${sprintf( /* translators: %1$s: another part of this message, %2$s: another part of this message */ __( '· %1$s, %2$s · run from the dashboard', 'easy-optimizer' ), esc(fmtDay(D(a.tested_at))), esc(fmtTime(D(a.tested_at))) )}` : `<b>${__( 'No test yet.', 'easy-optimizer' )}</b> ${__( 'Run one to see your scores.', 'easy-optimizer' )}`}</span></div>`;
 		}
 		if (d.tier === 'ended') {
-			return '<div class="sr-strip sr-strip--free"><span class="dot"></span><span><b>Your Pro trial has ended,</b> so the tests have stopped. Your results stay here.</span><span class="sp"></span><button type="button" class="sr-link" data-act="pro">Keep Pro</button></div>';
+			return `<div class="sr-strip sr-strip--free"><span class="dot"></span><span><b>${__( 'Your Pro trial has ended,', 'easy-optimizer' )}</b> ${__( 'so the tests have stopped. Your results stay here.', 'easy-optimizer' )}</span><span class="sp"></span><button type="button" class="sr-link" data-act="pro">${__( 'Keep Pro', 'easy-optimizer' )}</button></div>`;
 		}
 		if (d.tier === 'trial') {
 			const left = Number(d.trial_days_left) || 0;
-			return `<div class="sr-strip sr-strip--trial"><span class="dot"></span><span><b>Pro trial</b> · we test your home page on day 0, day 1, then every 3 days${left ? ` · ${left} ${plural(left, 'day', 'days')} left` : ''}</span><span class="sp"></span><button type="button" class="sr-link" data-act="pro">Keep Pro</button></div>`;
+			return `<div class="sr-strip sr-strip--trial"><span class="dot"></span><span><b>${__( 'Pro trial', 'easy-optimizer' )}</b> ${__( '· we test your home page on day 0, day 1, then every 3 days', 'easy-optimizer' )}${left ? sprintf( /* translators: %s: number of days */ _n( ' · %s day left', ' · %s days left', left, 'easy-optimizer' ), left ) : ''}</span><span class="sp"></span><button type="button" class="sr-link" data-act="pro">${__( 'Keep Pro', 'easy-optimizer' )}</button></div>`;
 		}
 		const n = (d.pages || []).length || 1, daily = (d.prefs || {}).home === 'daily';
 		let last = 0;
 		(d.pages || []).forEach((p) => { const r = p.mobile[p.mobile.length - 1]; if (r && r[0] > last) { last = r[0]; } });
-		return `<div class="sr-strip"><span class="dot"></span><span><b>Testing ${n} ${plural(n, 'page', 'pages')}</b> · ${daily ? 'home page every day, others every Monday' : 'every Monday'} · phone and desktop · middle of 3 runs</span><span class="sp"></span>${last ? `<span class="sr-soft">Last test ${esc(fmtDay(D(last)))}, ${esc(fmtTime(D(last)))}</span>` : ''}</div>`;
+		return `<div class="sr-strip"><span class="dot"></span><span><b>${sprintf( /* translators: %s: number of pages */ _n( 'Testing %s page', 'Testing %s pages', n, 'easy-optimizer' ), n )}</b> ${sprintf( /* translators: %s: another part of this message */ __( '· %s · phone and desktop · middle of 3 runs', 'easy-optimizer' ), daily ? __( 'home page every day, others every Monday', 'easy-optimizer' ) : __( 'every Monday', 'easy-optimizer' ) )}</span><span class="sp"></span>${last ? `<span class="sr-soft">${sprintf( /* translators: %1$s: another part of this message, %2$s: another part of this message */ __( 'Last test %1$s, %2$s', 'easy-optimizer' ), esc(fmtDay(D(last))), esc(fmtTime(D(last))) )}</span>` : ''}</div>`;
 	}
 
 	function dropAlert(S) {
 		const d = S.data, x = d.drop;
 		if (!x || !isPro(d)) { return ''; }
-		const m = x.metric && x.metric.k ? ` Biggest change: ${esc(x.metric.k.toUpperCase())} ${esc(fmt(x.metric.k, x.metric.from))} → ${esc(fmt(x.metric.k, x.metric.to))}.` : '';
-		const ev = (x.events || []).filter((e) => e[1] !== 'cache_cleared').slice(-2).map((e) => `On ${esc(fmtDay(D(e[0])))}, ${esc(midSentence(eventText(e[1], e[2])))}.`).join(' ');
-		const mail = x.mailed ? ` We emailed ${esc(x.mailed)}.` : '';
-		return `<div class="sr-alert" role="alert"><div class="sr-alert__ic">${ic('down')}</div><div class="sr-alert__t"><b>Phone score dropped from ${Number(x.from)} to ${Number(x.to)}</b><p>${esc(fmtDay(D(x.at)))} · home page · confirmed by a re-test.${m} ${ev}${mail}</p><div class="sr-alert__acts"><button type="button" class="sr-btn sr-btn--solid sr-btn--sm" data-act="scrollfix">See how to fix it</button><button type="button" class="sr-btn sr-btn--ghost sr-btn--sm" data-act="runtest">Test again</button></div></div></div>`;
+		const m = x.metric && x.metric.k ? sprintf( /* translators: %1$s: another part of this message, %2$s: another part of this message, %3$s: another part of this message */ __( ' Biggest change: %1$s %2$s → %3$s.', 'easy-optimizer' ), esc(x.metric.k.toUpperCase()), esc(fmt(x.metric.k, x.metric.from)), esc(fmt(x.metric.k, x.metric.to)) ) : '';
+		const ev = (x.events || []).filter((e) => e[1] !== 'cache_cleared').slice(-2).map((e) => sprintf( /* translators: %1$s: another part of this message, %2$s: another part of this message */ __( 'On %1$s, %2$s.', 'easy-optimizer' ), esc(fmtDay(D(e[0]))), esc(midSentence(eventText(e[1], e[2]))) )).join(' ');
+		const mail = x.mailed ? sprintf( /* translators: %s: email address */ __( ' We emailed %s.', 'easy-optimizer' ), esc(x.mailed) ) : '';
+		return `<div class="sr-alert" role="alert"><div class="sr-alert__ic">${ic('down')}</div><div class="sr-alert__t"><b>${sprintf( /* translators: %1$s: phone score before, %2$s: phone score now */ __( 'Phone score dropped from %1$s to %2$s', 'easy-optimizer' ), Number(x.from), Number(x.to) )}</b><p>${sprintf( /* translators: %s: another part of this message */ __( '%s · home page · confirmed by a re-test.', 'easy-optimizer' ), esc(fmtDay(D(x.at))) )}${m} ${ev}${mail}</p><div class="sr-alert__acts"><button type="button" class="sr-btn sr-btn--solid sr-btn--sm" data-act="scrollfix">${__( 'See how to fix it', 'easy-optimizer' )}</button><button type="button" class="sr-btn sr-btn--ghost sr-btn--sm" data-act="runtest">${__( 'Test again', 'easy-optimizer' )}</button></div></div></div>`;
 	}
 
 	function freeResult(S, dev) {
@@ -669,51 +754,51 @@
 		if (d.tier === 'free') {
 			const a = freeResult(S, dev), r = ((d.free || {}).results || {})[dev] || {};
 			if (!a) {
-				return `<div class="sr-card a-scorecard"><div class="lbl">${devL} score · Home page</div><div class="sr-ring sr-ring--empty">?</div><p class="sr-small sr-muted">No test yet. Run one from here or the dashboard.</p></div>`;
+				return `<div class="sr-card a-scorecard"><div class="lbl">${sprintf( /* translators: %s: device, Phone or Desktop */ __( '%s score · Home page', 'easy-optimizer' ), devL )}</div><div class="sr-ring sr-ring--empty">?</div><p class="sr-small sr-muted">${__( 'No test yet. Run one from here or the dashboard.', 'easy-optimizer' )}</p></div>`;
 			}
 			const was = r.before && r.after && r.after.score != null && r.before.score != null ? Number(r.before.score) : null;
-			return `<div class="sr-card a-scorecard"><div class="lbl">${devL} score · Home page</div>${ring(Number(a.score), 140, 12, { fs: 48 })}${stTag(scoreSt(Number(a.score)))}<div class="sr-small sr-muted">Your test · ${esc(fmtDay(D(a.tested_at)))}</div>${was != null ? gainLine(Number(a.score) - was, 'since Easy Optimizer', was) : ''}</div>`;
+			return `<div class="sr-card a-scorecard"><div class="lbl">${sprintf( /* translators: %s: device, Phone or Desktop */ __( '%s score · Home page', 'easy-optimizer' ), devL )}</div>${ring(Number(a.score), 140, 12, { fs: 48 })}${stTag(scoreSt(Number(a.score)))}<div class="sr-small sr-muted">${sprintf( /* translators: %s: another part of this message */ __( 'Your test · %s', 'easy-optimizer' ), esc(fmtDay(D(a.tested_at))) )}</div>${was != null ? gainLine(Number(a.score) - was, __( 'since Easy Optimizer', 'easy-optimizer' ), was) : ''}</div>`;
 		}
 		const page = curPage(S), rows = page[dev] || [], L = rows[rows.length - 1], P = rows[rows.length - 2];
 		const name = esc(pageName(page.url, page.home));
 		if (!L) {
-			return `<div class="sr-card a-scorecard"><div class="lbl">${devL} score · ${name}</div><div class="sr-ring sr-ring--empty"><span class="sr-spinner"></span></div><p class="sr-small sr-muted">${d.tier === 'ended' ? 'No results for this page.' : 'The first test runs within a few minutes.'}</p></div>`;
+			return `<div class="sr-card a-scorecard"><div class="lbl">${sprintf( /* translators: %1$s: device, Phone or Desktop, %2$s: page name */ __( '%1$s score · %2$s', 'easy-optimizer' ), devL, name )}</div><div class="sr-ring sr-ring--empty"><span class="sr-spinner"></span></div><p class="sr-small sr-muted">${d.tier === 'ended' ? __( 'No results for this page.', 'easy-optimizer' ) : __( 'The first test runs within a few minutes.', 'easy-optimizer' )}</p></div>`;
 		}
 		const ref = page.home ? refScore(S, dev) : null;
-		return `<div class="sr-card a-scorecard"><div class="lbl">${devL} score · ${name}</div>${ring(L[1], 140, 12, { fs: 48 })}${stTag(scoreSt(L[1]))}<div class="sr-small sr-muted">${esc(sourceLabel(S, L[7], page.home))} · ${esc(fmtDay(D(L[0])))}${P ? ' · ' + deltaTxt(L[1] - P[1], 'since the test before') : ''}</div>${ref ? gainLine(L[1] - ref.v, ref.since, ref.v) : ''}</div>`;
+		return `<div class="sr-card a-scorecard"><div class="lbl">${sprintf( /* translators: %1$s: device, Phone or Desktop, %2$s: page name */ __( '%1$s score · %2$s', 'easy-optimizer' ), devL, name )}</div>${ring(L[1], 140, 12, { fs: 48 })}${stTag(scoreSt(L[1]))}<div class="sr-small sr-muted">${esc(sourceLabel(S, L[7], page.home))} · ${esc(fmtDay(D(L[0])))}${P ? ' · ' + deltaTxt(L[1] - P[1], __( 'since the test before', 'easy-optimizer' )) : ''}</div>${ref ? gainLine(L[1] - ref.v, ref.since, ref.v) : ''}</div>`;
 	}
 	function gainLine(g, since, was) {
-		return `<div class="sr-small"><span class="${g >= 0 ? 'gain' : 'sr-delta sr-delta--down'}">${g >= 0 ? '+' : '−'}${Math.abs(g)}</span> <span class="sr-muted">${esc(since)} (was ${was})</span></div>`;
+		return `<div class="sr-small"><span class="${g >= 0 ? 'gain' : 'sr-delta sr-delta--down'}">${g >= 0 ? '+' : '−'}${Math.abs(g)}</span> <span class="sr-muted">${sprintf( /* translators: %1$s: a phrase, e.g. "since Easy Optimizer", %2$s: score before */ __( '%1$s (was %2$s)', 'easy-optimizer' ), esc(since), was )}</span></div>`;
 	}
 
 	function rumLine(S) {
 		const d = S.data, link = (t) => `<button type="button" class="sr-link" data-go="visitors">${t}</button>`;
 		const ico = ic('users', 'sr-ico sr-ico--sm');
 		if (!isPro(d)) {
-			return `<div class="a-rum">${ico}<span><b>Real visitors</b> <span class="sr-tag sr-tag--pro">Pro</span> How fast it is for the people who actually visit.</span><span class="sp"></span>${link('How it works →')}</div>`;
+			return `<div class="a-rum">${ico}<span><b>${__( 'Real visitors', 'easy-optimizer' )}</b> <span class="sr-tag sr-tag--pro">${__( 'Pro', 'easy-optimizer' )}</span> ${__( 'How fast it is for the people who actually visit.', 'easy-optimizer' )}</span><span class="sp"></span>${link(__( 'How it works →', 'easy-optimizer' ))}</div>`;
 		}
 		if (!Number(d.rum_on)) {
-			return `<div class="a-rum">${ico}<span>How fast is it for real visitors? A lab test can't tell you that.</span><span class="sp"></span>${link('Turn on real-visitor tracking →')}</div>`;
+			return `<div class="a-rum">${ico}<span>${__( 'How fast is it for real visitors? A lab test can\'t tell you that.', 'easy-optimizer' )}</span><span class="sp"></span>${link(__( 'Turn on real-visitor tracking →', 'easy-optimizer' ))}</div>`;
 		}
 		const dv = S.dev === 'mobile' ? 'm' : 'd', x = d.rum && d.rum.ranges && d.rum.ranges['30'] && d.rum.ranges['30'][dv];
 		if (!x || !x.n || !x.dist || !x.dist.lcp) {
-			return `<div class="a-rum">${ico}<span><b>Real visitors:</b> waiting for the first visits. Numbers usually appear within the hour.</span><span class="sp"></span>${link('Real visitors →')}</div>`;
+			return `<div class="a-rum">${ico}<span><b>${__( 'Real visitors:', 'easy-optimizer' )}</b> ${__( 'waiting for the first visits. Numbers usually appear within the hour.', 'easy-optimizer' )}</span><span class="sp"></span>${link(__( 'Real visitors →', 'easy-optimizer' ))}</div>`;
 		}
-		return `<div class="a-rum">${ico}<span><b>Real visitors:</b> ${x.dist.lcp[0]}% of ${S.dev === 'mobile' ? 'phone' : 'desktop'} visits show the main content in under 2.5 s.</span>${stTag(mSt(FIELD.lcp, x.p75 && x.p75.lcp))}<span class="sp"></span>${link('See real visitors →')}</div>`;
+		return `<div class="a-rum">${ico}<span><b>${__( 'Real visitors:', 'easy-optimizer' )}</b> ${sprintf( /* translators: %1$s: percentage, %2$s: another part of this message */ __( '%1$s%% of %2$s visits show the main content in under 2.5 s.', 'easy-optimizer' ), x.dist.lcp[0], S.dev === 'mobile' ? 'phone' : 'desktop' )}</span>${stTag(mSt(FIELD.lcp, x.p75 && x.p75.lcp))}<span class="sp"></span>${link(__( 'See real visitors →', 'easy-optimizer' ))}</div>`;
 	}
 
 	function metricsCard(S) {
 		const d = S.data, dev = S.dev;
 		let tiles = '';
-		let label = 'Lab test · middle of 3 runs';
+		let label = __( 'Lab test · middle of 3 runs', 'easy-optimizer' );
 		if (d.tier === 'free') {
 			const a = freeResult(S, dev);
-			label = 'Lab test';
+			label = __( 'Lab test', 'easy-optimizer' );
 			const list = [
-				{ k: 'lcp', name: 'LCP', long: 'Largest Contentful Paint', hint: 'Main content shows', raw: a && a.lcp, v: a ? parseMs(a.lcp) : null, thr: LAB.lcp },
-				{ k: 'cls', name: 'CLS', long: 'Cumulative Layout Shift', hint: 'Layout jumps', raw: a && a.cls, v: a && a.cls !== '' && !isNaN(parseFloat(a.cls)) ? 1000 * parseFloat(String(a.cls).replace(',', '.')) : null, thr: LAB.cls },
+				{ k: 'lcp', name: 'LCP', long: __( 'Largest Contentful Paint', 'easy-optimizer' ), hint: __( 'Main content shows', 'easy-optimizer' ), raw: a && a.lcp, v: a ? parseMs(a.lcp) : null, thr: LAB.lcp },
+				{ k: 'cls', name: 'CLS', long: __( 'Cumulative Layout Shift', 'easy-optimizer' ), hint: __( 'Layout jumps', 'easy-optimizer' ), raw: a && a.cls, v: a && a.cls !== '' && !isNaN(parseFloat(a.cls)) ? 1000 * parseFloat(String(a.cls).replace(',', '.')) : null, thr: LAB.cls },
 				// (2.9.0) Lab TBT; older results kept it under `inp`.
-				{ k: 'tbt', name: 'TBT', long: 'Total Blocking Time', hint: 'Page answers taps', raw: a && (a.tbt || a.inp), v: a ? parseMs(a.tbt || a.inp) : null, thr: LAB.tbt },
+				{ k: 'tbt', name: 'TBT', long: __( 'Total Blocking Time', 'easy-optimizer' ), hint: __( 'Page answers taps', 'easy-optimizer' ), raw: a && (a.tbt || a.inp), v: a ? parseMs(a.tbt || a.inp) : null, thr: LAB.tbt },
 			];
 			tiles = list.map((x) => {
 				const s = mSt(x.thr, x.v);
@@ -721,21 +806,21 @@
 			}).join('');
 		} else {
 			const page = curPage(S), rows = page[dev] || [], L = rows[rows.length - 1], P = rows[rows.length - 2];
-			if (L && L[7] === 'manual') { label = 'Lab test · 1 run'; }
+			if (L && L[7] === 'manual') { label = __( 'Lab test · 1 run', 'easy-optimizer' ); }
 			tiles = LAB_META.map((x) => {
 				const v = L ? L[RK[x.k]] : null, s = mSt(LAB[x.k], v);
 				let h = esc(x.hint);
 				if (L && P) {
 					const diff = v - P[RK[x.k]], sig = { lcp: 200, fcp: 150, si: 300, tbt: 40, cls: 20 }[x.k];
 					if (Math.abs(diff) >= sig) {
-						const word = x.k === 'cls' ? (diff > 0 ? 'more shift' : 'less shift') : x.k === 'tbt' ? (diff > 0 ? 'longer' : 'shorter') : (diff > 0 ? 'slower' : 'faster');
+						const word = x.k === 'cls' ? (diff > 0 ? __( 'more shift', 'easy-optimizer' ) : __( 'less shift', 'easy-optimizer' )) : x.k === 'tbt' ? (diff > 0 ? 'longer' : 'shorter') : (diff > 0 ? 'slower' : 'faster');
 						h = `<span class="sr-delta sr-delta--${diff > 0 ? 'down' : 'up'}">${diff > 0 ? '▲' : '▼'} ${esc(fmt(x.k, Math.abs(diff)))} ${word}</span>`;
 					}
 				}
-				return `<div class="a-metric${s ? ' is-' + s : ''}"><div class="k"><abbr title="${esc(x.long)}">${x.name}</abbr><span class="sr-soft" title="Share of the score">${x.w}</span></div><div class="v">${esc(fmt(x.k, v))}</div>${labTag(s, L && L[1])}<div class="h">${h}</div></div>`;
+				return `<div class="a-metric${s ? ' is-' + s : ''}"><div class="k"><abbr title="${esc(x.long)}">${x.name}</abbr><span class="sr-soft" title="${__( 'Share of the score', 'easy-optimizer' )}">${x.w}</span></div><div class="v">${esc(fmt(x.k, v))}</div>${labTag(s, L && L[1])}<div class="h">${h}</div></div>`;
 			}).join('');
 		}
-		return `<div class="sr-card"><div class="sr-card__hd"><h3>What makes up the score</h3><span class="sp"></span><span class="sr-soft sr-small">${label}</span></div><div class="a-metrics">${tiles}</div>${rumLine(S)}</div>`;
+		return `<div class="sr-card"><div class="sr-card__hd"><h3>${__( 'What makes up the score', 'easy-optimizer' )}</h3><span class="sp"></span><span class="sr-soft sr-small">${label}</span></div><div class="a-metrics">${tiles}</div>${rumLine(S)}</div>`;
 	}
 
 	function skeletonChart() {
@@ -761,14 +846,14 @@
 		const d = S.data, dev = S.dev, devL = DEVL[dev];
 		if (!isPro(d) && d.tier !== 'ended') {
 			const ghost = asExample(S, (X) => chartCard(X, true));
-			const box = `<span class="sr-lock__ic">${ic('lock')}</span><h4>See your score every week</h4><p>Pro tests your home page and up to 4 more pages every Monday, keeps 12 months of history and emails you if the score drops.</p>${proBtn()}`;
-			return `<div class="sr-card"><div class="sr-card__hd"><h3>${devL} score, week by week</h3><span class="sr-tag sr-tag--pro">Pro</span><span class="sp"></span>${exTag}</div>${exLock(ghost, box)}</div>`;
+			const box = `<span class="sr-lock__ic">${ic('lock')}</span><h4>${__( 'See your score every week', 'easy-optimizer' )}</h4><p>${__( 'Pro tests your home page and up to 4 more pages every Monday, keeps 12 months of history and emails you if the score drops.', 'easy-optimizer' )}</p>${proBtn()}`;
+			return `<div class="sr-card"><div class="sr-card__hd"><h3>${sprintf( /* translators: %s: device, Phone or Desktop */ __( '%s score, week by week', 'easy-optimizer' ), devL )}</h3><span class="sr-tag sr-tag--pro">${__( 'Pro', 'easy-optimizer' )}</span><span class="sp"></span>${exTag}</div>${exLock(ghost, box)}</div>`;
 		}
 		const x = scoreSeries(S, dev), rows = x.rows, ref = x.page.home ? refScore(S, dev) : null;
-		const title = d.tier === 'paid' ? `${devL} score${(d.pages || []).length > 1 ? ' · ' + esc(pageName(x.page.url, x.page.home)) : ''}` : `${devL} score since your trial started`;
-		const range = d.tier === 'paid' ? seg(S, 'span', 'Time range', [['84', '12 weeks'], ['365', '12 months']]) : '';
+		const title = d.tier === 'paid' ? sprintf( /* translators: %1$s: device, Phone or Desktop, %2$s: another part of this message */ __( '%1$s score%2$s', 'easy-optimizer' ), devL, (d.pages || []).length > 1 ? ' · ' + esc(pageName(x.page.url, x.page.home)) : '' ) : sprintf( /* translators: %s: device, Phone or Desktop */ __( '%s score since your trial started', 'easy-optimizer' ), devL );
+		const range = d.tier === 'paid' ? seg(S, 'span', __( 'Time range', 'easy-optimizer' ), [['84', __( '12 weeks', 'easy-optimizer' )], ['365', __( '12 months', 'easy-optimizer' )]]) : '';
 		if (!rows.length) {
-			return `<div class="sr-card"><div class="sr-card__hd"><h3>${title}</h3><span class="sp"></span>${range}</div><div class="sr-lock"><div class="sr-lock__ghost">${skeletonChart()}</div><div class="sr-lock__msg"><div class="sr-lock__box"><p>${d.tier === 'ended' ? 'No results in this period.' : 'Results appear here after the first test.'}</p></div></div></div></div>`;
+			return `<div class="sr-card"><div class="sr-card__hd"><h3>${title}</h3><span class="sp"></span>${range}</div><div class="sr-lock"><div class="sr-lock__ghost">${skeletonChart()}</div><div class="sr-lock__msg"><div class="sr-lock__box"><p>${d.tier === 'ended' ? __( 'No results in this period.', 'easy-optimizer' ) : __( 'Results appear here after the first test.', 'easy-optimizer' )}</p></div></div></div></div>`;
 		}
 		const dates = rows.map((r) => fmtDay(D(r[0])));
 		let body;
@@ -779,20 +864,20 @@
 				const tw = x.twin(r[0]);
 				return `<tr><td>${esc(dates[i])} <span class="sr-soft">· ${esc(sourceLabel(S, r[7], x.page.home))}</span></td><td class="num">${pill(r[1])}</td><td class="num">${tw ? Number(tw[1]) : '–'}</td><td class="num">${esc(fmt('lcp', r[2]))}</td><td class="num">${esc(fmt('tbt', r[4]))}</td><td class="sr-muted">${evs || '–'}</td></tr>`;
 			}).reverse().join('');
-			body = `<div class="sr-scroll"><table class="sr-table"><thead><tr><th>Date</th><th class="num">${devL}</th><th class="num">${dev === 'mobile' ? 'Desktop' : 'Phone'}</th><th class="num">LCP</th><th class="num">TBT</th><th>What changed before it</th></tr></thead><tbody>${trs}</tbody></table></div>`;
+			body = `<div class="sr-scroll"><table class="sr-table"><thead><tr><th>${__( 'Date', 'easy-optimizer' )}</th><th class="num">${devL}</th><th class="num">${dev === 'mobile' ? __( 'Desktop', 'easy-optimizer' ) : __( 'Phone', 'easy-optimizer' )}</th><th class="num">LCP</th><th class="num">TBT</th><th>${__( 'What changed before it', 'easy-optimizer' )}</th></tr></thead><tbody>${trs}</tbody></table></div>`;
 		} else {
 			const ys = rows.map((r) => r[1]);
 			const badLast = !!(d.drop && x.page.home && dev === 'mobile' && ys.length > 1 && ys[ys.length - 1] <= ys[ys.length - 2] - 5);
 			const cfg = {
 				h: 250, xs: x.xs, ys: ys, dates: dates, short: rows.map((r) => fmtShort(D(r[0]))), tags: rows.map((r) => sourceLabel(S, r[7], x.page.home).toLowerCase()),
 				yMin: 0, yMax: 100, yTicks: [{ v: 0, label: '0' }, { v: 50, label: '50', thr: true }, { v: 90, label: '90', thr: true }, { v: 100, label: '100' }],
-				ref: ref ? { v: ref.v, label: ref.label } : null, events: x.events, fmt: (v) => String(Math.round(v)), name: devL + ' score', area: false,
+				ref: ref ? { v: ref.v, label: ref.label } : null, events: x.events, fmt: (v) => String(Math.round(v)), name: sprintf( /* translators: %s: device, Phone or Desktop */ __( '%s score', 'easy-optimizer' ), devL ), area: false,
 				markers: rows.length <= 14, badLast: badLast,
-				extra: (i) => { const r = rows[i], tw = x.twin(r[0]); return [['LCP', fmt('lcp', r[2])], ['TBT', fmt('tbt', r[4])], [dev === 'mobile' ? 'Desktop' : 'Phone', tw ? String(tw[1]) : '–']]; },
-				aria: `${devL} score from ${dates[0]} to ${dates[dates.length - 1]}: ${ys.join(', ')}`,
+				extra: (i) => { const r = rows[i], tw = x.twin(r[0]); return [['LCP', fmt('lcp', r[2])], ['TBT', fmt('tbt', r[4])], [dev === 'mobile' ? __( 'Desktop', 'easy-optimizer' ) : __( 'Phone', 'easy-optimizer' ), tw ? String(tw[1]) : '–']]; },
+				aria: sprintf( /* translators: %1$s: device, Phone or Desktop, %2$s: first date, %3$s: last date, %4$s: another part of this message */ __( '%1$s score from %2$s to %3$s: %4$s', 'easy-optimizer' ), devL, dates[0], dates[dates.length - 1], ys.join(', ') ),
 			};
 			const evLegend = x.events.map((e, i) => `<span><i class="dot ${e.kind === 'upd' ? '' : esc(e.kind)}"></i><b>${i + 1}</b>&nbsp;${esc(e.date)} · ${esc(e.text)}</span>`).join('');
-			body = chartSlot(cfg, S.charts) + `<div class="sr-legend"><span><i></i>${devL} score</span>${ref ? `<span><i class="ref"></i>${esc(ref.label)}</span>` : ''}<span>90+ good · 50–89 needs work · under 50 poor</span></div>${evLegend ? `<div class="sr-legend">${evLegend}</div>` : ''}`;
+			body = chartSlot(cfg, S.charts) + `<div class="sr-legend"><span><i></i>${devL} score</span>${ref ? `<span><i class="ref"></i>${esc(ref.label)}</span>` : ''}<span>${__( '90+ good · 50–89 needs work · under 50 poor', 'easy-optimizer' )}</span></div>${evLegend ? `<div class="sr-legend">${evLegend}</div>` : ''}`;
 		}
 		if (bodyOnly) { return body; }
 		return `<div class="sr-card"><div class="sr-card__hd"><h3>${title}</h3><span class="sp"></span>${range}${viewSeg(S)}</div>${body}</div>`;
@@ -802,27 +887,27 @@
 		const d = S.data;
 		if (d.tier === 'free') {
 			const table = asExample(S, (X) => pagesCard(X, true));
-			const box = `<span class="sr-lock__ic sr-lock__ic--sm">${ic('lock', 'sr-ico sr-ico--sm')}</span><p><b>Up to 5 pages, every week.</b> Your shop, products and posts, on phone and desktop.</p><button type="button" class="sr-btn sr-btn--soft sr-btn--sm" data-act="pro">See what Pro adds</button>`;
-			return `<div class="sr-card"><div class="sr-card__hd"><h3>Pages we test</h3><span class="sr-tag sr-tag--pro">Pro</span><span class="sp"></span>${exTag}</div>${exLock(table, box, 'sr-lock--sm')}</div>`;
+			const box = `<span class="sr-lock__ic sr-lock__ic--sm">${ic('lock', 'sr-ico sr-ico--sm')}</span><p><b>${__( 'Up to 5 pages, every week.', 'easy-optimizer' )}</b> ${__( 'Your shop, products and posts, on phone and desktop.', 'easy-optimizer' )}</p><button type="button" class="sr-btn sr-btn--soft sr-btn--sm" data-act="pro">${__( 'See what Pro adds', 'easy-optimizer' )}</button>`;
+			return `<div class="sr-card"><div class="sr-card__hd"><h3>${__( 'Pages we test', 'easy-optimizer' )}</h3><span class="sr-tag sr-tag--pro">${__( 'Pro', 'easy-optimizer' )}</span><span class="sp"></span>${exTag}</div>${exLock(table, box, 'sr-lock--sm')}</div>`;
 		}
 		const paid = d.tier === 'paid', max = Number(d.max_pages) || 1, list = d.pages || [];
 		const rows = list.map((p, i) => {
 			const a = p.mobile || [], b = p.desktop || [], L = a[a.length - 1], P = a[a.length - 2], B = b[b.length - 1];
-			const rm = paid && !p.home ? `<button type="button" class="sr-x" data-act="rmpage" data-url="${esc(p.url)}" aria-label="Stop testing ${esc(pageName(p.url, p.home))}" title="Stop testing this page">${ic('x', 'sr-ico sr-ico--sm')}</button>` : '';
+			const rm = paid && !p.home ? `<button type="button" class="sr-x" data-act="rmpage" data-url="${esc(p.url)}" aria-label="${sprintf( /* translators: %s: another part of this message */ __( 'Stop testing %s', 'easy-optimizer' ), esc(pageName(p.url, p.home)) )}" title="${__( 'Stop testing this page', 'easy-optimizer' )}">${ic('x', 'sr-ico sr-ico--sm')}</button>` : '';
 			const click = list.length > 1 ? ` class="is-click${S.pg === i ? ' is-on' : ''}" data-set="pg=${i}" tabindex="0"` : ' class="is-on"';
-			return `<tr${click}><td><div class="sr-pg"><b>${esc(pageName(p.url, p.home))}</b><span>${esc(pathOf(p.url))}</span></div></td><td class="num">${L ? pill(L[1]) + (P ? ' ' + deltaTxt(L[1] - P[1]) : '') : '<span class="sr-soft sr-small">first test soon</span>'}</td><td class="num sr-hide-sm">${B ? pill(B[1]) : '–'}</td><td class="sr-hide-sm">${spark(a.slice(-12).map((r) => r[1]))}</td><td class="sr-rm">${rm}</td></tr>`;
+			return `<tr${click}><td><div class="sr-pg"><b>${esc(pageName(p.url, p.home))}</b><span>${esc(pathOf(p.url))}</span></div></td><td class="num">${L ? pill(L[1]) + (P ? ' ' + deltaTxt(L[1] - P[1]) : '') : `<span class="sr-soft sr-small">${__( 'first test soon', 'easy-optimizer' )}</span>`}</td><td class="num sr-hide-sm">${B ? pill(B[1]) : '–'}</td><td class="sr-hide-sm">${spark(a.slice(-12).map((r) => r[1]))}</td><td class="sr-rm">${rm}</td></tr>`;
 		}).join('');
 		let foot = '';
 		if (paid) {
 			const full = list.length >= max;
-			foot = `<div class="a-add" data-form="addpage"><input type="text" class="sr-input" name="page" placeholder="Add a page: paste its address or type a title" aria-label="Add a page"${full ? ' disabled' : ''}><button type="button" class="sr-btn sr-btn--ghost sr-btn--sm" data-act="addpage"${full ? ' disabled' : ''}>${ic('plus', 'sr-ico sr-ico--sm')}Add page</button></div><div class="sr-small sr-soft" style="margin-top:8px">${full ? 'All 5 used. Remove one to add another. ' : ''}You can also add pages from the Speed column in Posts, Pages and Products.</div>`;
+			foot = `<div class="a-add" data-form="addpage"><input type="text" class="sr-input" name="page" placeholder="${__( 'Add a page: paste its address or type a title', 'easy-optimizer' )}" aria-label="${__( 'Add a page', 'easy-optimizer' )}"${full ? ' disabled' : ''}><button type="button" class="sr-btn sr-btn--ghost sr-btn--sm" data-act="addpage"${full ? ' disabled' : ''}>${ic('plus', 'sr-ico sr-ico--sm')}${__( 'Add page', 'easy-optimizer' )}</button></div><div class="sr-small sr-soft" style="margin-top:8px">${full ? __( 'All 5 used. Remove one to add another. ', 'easy-optimizer' ) : ''}${__( 'You can also add pages from the Speed column in Posts, Pages and Products.', 'easy-optimizer' )}</div>`;
 		} else if (d.tier === 'trial') {
-			foot = `<div class="sr-small sr-muted" style="margin-top:10px">${ic('lock', 'sr-ico sr-ico--sm')} During the trial we test your home page. Paid Pro tests up to 5 pages. <button type="button" class="sr-link" data-act="pro">Keep Pro</button></div>`;
+			foot = `<div class="sr-small sr-muted" style="margin-top:10px">${ic('lock', 'sr-ico sr-ico--sm')} ${__( 'During the trial we test your home page. Paid Pro tests up to 5 pages.', 'easy-optimizer' )} <button type="button" class="sr-link" data-act="pro">${__( 'Keep Pro', 'easy-optimizer' )}</button></div>`;
 		}
-		const table = `<div class="sr-scroll"><table class="sr-table"><thead><tr><th>Page</th><th class="num">Phone</th><th class="num sr-hide-sm">Desktop</th><th class="sr-hide-sm">Trend</th><th><span class="screen-reader-text">Remove</span></th></tr></thead><tbody>${rows}</tbody></table></div>`;
+		const table = `<div class="sr-scroll"><table class="sr-table"><thead><tr><th>${__( 'Page', 'easy-optimizer' )}</th><th class="num">${__( 'Phone', 'easy-optimizer' )}</th><th class="num sr-hide-sm">${__( 'Desktop', 'easy-optimizer' )}</th><th class="sr-hide-sm">${__( 'Trend', 'easy-optimizer' )}</th><th><span class="screen-reader-text">${__( 'Remove', 'easy-optimizer' )}</span></th></tr></thead><tbody>${rows}</tbody></table></div>`;
 		if (bodyOnly) { return table; }
-		const sub = paid ? 'Every Monday, on phone and desktop. Click a page to chart it.' : d.tier === 'trial' ? 'Day 0, day 1, then every 3 days.' : 'Tests stopped when the trial ended.';
-		return `<div class="sr-card"><div class="sr-card__hd"><h3>Pages we test</h3>${paid ? `<span class="sr-tag">${list.length} of ${max}</span>` : ''}<p>${sub}</p></div>${table}${foot}</div>`;
+		const sub = paid ? __( 'Every Monday, on phone and desktop. Click a page to chart it.', 'easy-optimizer' ) : d.tier === 'trial' ? __( 'Day 0, day 1, then every 3 days.', 'easy-optimizer' ) : __( 'Tests stopped when the trial ended.', 'easy-optimizer' );
+		return `<div class="sr-card"><div class="sr-card__hd"><h3>${__( 'Pages we test', 'easy-optimizer' )}</h3>${paid ? `<span class="sr-tag">${list.length} of ${max}</span>` : ''}<p>${sub}</p></div>${table}${foot}</div>`;
 	}
 
 	function scores(S) {
@@ -830,15 +915,16 @@
 		let fixes, src;
 		if (isPro(d) || d.tier === 'ended') {
 			fixes = d.fixes && d.fixes.length ? d.fixes : ((d.free || {}).recommendations || {}).mobile;
-			src = d.has_audits ? 'From the latest phone test of your home page.' : (fixes && fixes.length ? 'From your latest dashboard test.' : '');
+			src = d.has_audits ? __( 'From the latest phone test of your home page.', 'easy-optimizer' ) : (fixes && fixes.length ? __( 'From your latest dashboard test.', 'easy-optimizer' ) : '');
 		} else {
 			fixes = ((d.free || {}).recommendations || {})[S.dev];
-			src = fixes && fixes.length ? 'From your latest test.' : '';
+			src = fixes && fixes.length ? __( 'From your latest test.', 'easy-optimizer' ) : '';
 		}
 		let h = filters(S) + statusStrip(S) + dropAlert(S);
 		h += `<div class="a-hero">${scoreCard(S)}${metricsCard(S)}</div>`;
 		h += chartCard(S);
 		h += `<div class="a-two">${pagesCard(S)}${fixCard(S, fixes, src)}</div>`;
+		h += errorsCard(S);
 		return h + `<div class="a-alerts">${alertsCard(S)}</div>`;
 	}
 
@@ -848,47 +934,47 @@
 		const li = (i, t) => `<li>${i}<span>${t}</span></li>`;
 		const ok = ic('check', 'sr-ico sr-ico--sm'), sh = ic('shield', 'sr-ico sr-ico--sm');
 		const ended = d.tier === 'ended';
-		return `<div class="sr-card sr-optin"><div class="sr-optin__hd"><span class="sr-lock__ic">${ic('users')}</span><div><h3>How fast is your site for real visitors?</h3><p>PageSpeed tests run on Google's servers, from one place, on one simulated phone. Real-visitor tracking measures the people who actually visit: their phones, their networks, their countries.</p></div></div><div class="sr-cols2"><ul class="sr-list">${li(ok, 'Loading, responsiveness and stability, page by page')}${li(ok, 'Your slowest pages and countries')}${li(ok, "Whether you pass Google's Core Web Vitals")}</ul><ul class="sr-list">${li(sh, 'Off until you switch it on')}${li(sh, 'No cookies, no IP addresses kept')}${li(sh, 'Measures 1 in 4 visits with a 4 KB script')}</ul></div><div class="sr-optin__ft">${proBtn(ended ? 'Keep Pro' : 'Try Pro free for 14 days')}<span class="sr-soft sr-small">Part of Easy Optimizer Pro.</span></div></div>`;
+		return `<div class="sr-card sr-optin"><div class="sr-optin__hd"><span class="sr-lock__ic">${ic('users')}</span><div><h3>${__( 'How fast is your site for real visitors?', 'easy-optimizer' )}</h3><p>${__( 'PageSpeed tests run on Google\'s servers, from one place, on one simulated phone. Real-visitor tracking measures the people who actually visit: their phones, their networks, their countries.', 'easy-optimizer' )}</p></div></div><div class="sr-cols2"><ul class="sr-list">${li(ok, __( 'Loading, responsiveness and stability, page by page', 'easy-optimizer' ))}${li(ok, __( 'Your slowest pages and countries', 'easy-optimizer' ))}${li(ok, __( "Whether you pass Google's Core Web Vitals", 'easy-optimizer' ))}</ul><ul class="sr-list">${li(sh, __( 'Off until you switch it on', 'easy-optimizer' ))}${li(sh, __( 'No cookies, no IP addresses kept', 'easy-optimizer' ))}${li(sh, __( 'Measures 1 in 4 visits with a 4 KB script', 'easy-optimizer' ))}</ul></div><div class="sr-optin__ft">${proBtn(ended ? __( 'Keep Pro', 'easy-optimizer' ) : __( 'Try Pro free for 14 days', 'easy-optimizer' ))}<span class="sr-soft sr-small">${__( 'Part of Easy Optimizer Pro.', 'easy-optimizer' )}</span></div></div>`;
 	}
 	function optIn() {
 		const li = (t) => `<li>${ic('check', 'sr-ico sr-ico--sm')}<span>${t}</span></li>`;
 		const no = (t) => `<li>${ic('x', 'sr-ico sr-ico--sm')}<span>${t}</span></li>`;
-		return `<div class="sr-card sr-optin"><div class="sr-optin__hd"><span class="sr-lock__ic">${ic('users')}</span><div><h3>Measure real visitors</h3><p>A small script (about 4 KB) measures how fast each page loads for 1 in 4 visitors and sends the timings to Easy Optimizer's servers. It loads after the page, so it doesn't slow anything down.</p></div></div><div class="sr-cols2"><div><h4>What's collected</h4><ul class="sr-list">${li('The page address, without anything after the ?')}${li('Loading, responsiveness and stability times')}${li('Phone or desktop, and the country')}</ul></div><div><h4>What isn't</h4><ul class="sr-list sr-list--no">${no('No cookies or local storage')}${no('No IP addresses: used for the country, then dropped')}${no('Nothing from logged-in users')}</ul></div></div><div class="sr-optin__note">${ic('info', 'sr-ico sr-ico--sm')}<span>When you switch it on, we add suggested text for your privacy policy to Settings › Privacy.</span></div><div class="sr-optin__ft"><button type="button" class="sr-btn sr-btn--solid" data-act="rum" data-on="1">Turn on real-visitor tracking</button><span class="sr-soft sr-small">Turn it off any time. Page detail is kept 90 days, site totals 12 months.</span></div></div>`;
+		return `<div class="sr-card sr-optin"><div class="sr-optin__hd"><span class="sr-lock__ic">${ic('users')}</span><div><h3>${__( 'Measure real visitors', 'easy-optimizer' )}</h3><p>${__( 'A small script (about 4 KB) measures how fast each page loads for 1 in 4 visitors and sends the timings to Easy Optimizer\'s servers. It loads after the page, so it doesn\'t slow anything down.', 'easy-optimizer' )}</p></div></div><div class="sr-cols2"><div><h4>${__( 'What\'s collected', 'easy-optimizer' )}</h4><ul class="sr-list">${li(__( 'The page address, without anything after the ?', 'easy-optimizer' ))}${li(__( 'Loading, responsiveness and stability times', 'easy-optimizer' ))}${li(__( 'Phone or desktop, and the country', 'easy-optimizer' ))}</ul></div><div><h4>${__( 'What isn\'t', 'easy-optimizer' )}</h4><ul class="sr-list sr-list--no">${no(__( 'No cookies or local storage', 'easy-optimizer' ))}${no(__( 'No IP addresses: used for the country, then dropped', 'easy-optimizer' ))}${no(__( 'Nothing from logged-in users', 'easy-optimizer' ))}</ul></div></div><div class="sr-optin__note">${ic('info', 'sr-ico sr-ico--sm')}<span>${__( 'When you switch it on, we add suggested text for your privacy policy to Settings › Privacy.', 'easy-optimizer' )}</span></div><div class="sr-optin__ft"><button type="button" class="sr-btn sr-btn--solid" data-act="rum" data-on="1">${__( 'Turn on real-visitor tracking', 'easy-optimizer' )}</button><span class="sr-soft sr-small">${__( 'Turn it off any time. Page detail is kept 90 days, site totals 12 months.', 'easy-optimizer' )}</span></div></div>`;
 	}
 	function sampleNote(S, x) {
 		const d = S.data, sample = (d.rum && Number(d.rum.sample)) || 4;
 		const n = x ? x.n : 0;
-		const since = S.rg === '7' ? 'in the last 7 days' : 'in the last ' + S.rg + ' days';
-		return `<p class="sr-note">${ic('shield', 'sr-ico sr-ico--sm')}<span>${n ? `Based on ${fmtN(n)} of about ${fmtN(n * sample)} ${S.dev === 'mobile' ? 'phone' : 'desktop'} visits ${since} (1 in ${sample} is measured). ` : ''}No cookies. IP addresses give the country, then are dropped. Logged-in users aren't measured. <button type="button" class="sr-link" data-act="rum" data-on="0">Turn off</button></span></p>`;
+		const since = S.rg === '7' ? __( 'in the last 7 days', 'easy-optimizer' ) : sprintf( /* translators: %s: number of days */ _n( 'in the last %s day', 'in the last %s days', Number(S.rg), 'easy-optimizer' ), S.rg );
+		return `<p class="sr-note">${ic('shield', 'sr-ico sr-ico--sm')}<span>${n ? sprintf( /* translators: %1$s: number of measured visits, %2$s: estimated number of visits, %3$s: another part of this message, %4$s: time period, e.g. "in the last 7 days", %5$s: a number, e.g. 4 (one visit in this many is measured) */ __( 'Based on %1$s of about %2$s %3$s visits %4$s (1 in %5$s is measured). ', 'easy-optimizer' ), fmtN(n), fmtN(n * sample), S.dev === 'mobile' ? 'phone' : 'desktop', since, sample ) : ''}${__( 'No cookies. IP addresses give the country, then are dropped. Logged-in users aren\'t measured.', 'easy-optimizer' )} <button type="button" class="sr-link" data-act="rum" data-on="0">${__( 'Turn off', 'easy-optimizer' )}</button></span></p>`;
 	}
 	function cwvStrip(x, devWord) {
 		const g = (k) => (x.dist && x.dist[k] ? x.dist[k][0] : null);
 		const failing = ['lcp', 'inp', 'cls'].filter((k) => g(k) != null && g(k) < 75);
 		if (!failing.length) {
-			return `<div class="a-cwv">${shape('good')}<b>Passes Core Web Vitals</b><span class="sr-muted">Loading, responsiveness and stability are good for at least 75% of ${devWord} visits.</span></div>`;
+			return `<div class="a-cwv">${shape('good')}<b>${__( 'Passes Core Web Vitals', 'easy-optimizer' )}</b><span class="sr-muted">${sprintf( /* translators: %s: device, phone or desktop */ __( 'Loading, responsiveness and stability are good for at least 75%% of %s visits.', 'easy-optimizer' ), devWord )}</span></div>`;
 		}
 		const names = failing.map((k) => FIELD_META.find((m) => m.k === k).long.toLowerCase());
-		return `<div class="a-cwv is-needs">${shape('needs')}<b>Doesn't pass Core Web Vitals yet</b><span class="sr-muted">${esc(names.join(' and ').replace(/^./, (c) => c.toUpperCase()))} ${names.length > 1 ? 'are' : 'is'} good for fewer than 75% of ${devWord} visits.</span><span class="sp"></span><button type="button" class="sr-link" data-go="scores">See the fixes →</button></div>`;
+		return `<div class="a-cwv is-needs">${shape('needs')}<b>${__( 'Doesn\'t pass Core Web Vitals yet', 'easy-optimizer' )}</b><span class="sr-muted">${sprintf( /* translators: %1$s: another part of this message, %2$s: device, phone or desktop */ _n( '%1$s is good for fewer than 75%% of %2$s visits.', '%1$s are good for fewer than 75%% of %2$s visits.', names.length, 'easy-optimizer' ), esc(names.join(' and ').replace(/^./, (c) => c.toUpperCase())), devWord )}</span><span class="sp"></span><button type="button" class="sr-link" data-go="scores">${__( 'See the fixes →', 'easy-optimizer' )}</button></div>`;
 	}
 	function visitors(S) {
 		const d = S.data;
 		if (d.tier === 'free') {
 			const ghost = asExample(S, (X) => visitors(X));
-			const box = `<span class="sr-lock__ic">${ic('users')}</span><h4>How fast is your site for real visitors?</h4><p>Google's test is one simulated phone in one place. Real-visitor tracking measures the people who actually visit: their phones, their networks, their countries.</p><p class="sr-ex__fine">${ic('shield', 'sr-ico sr-ico--sm')}Off until you switch it on · No cookies · No IP addresses kept · 1 in 4 visits, 4 KB script</p>${proBtn()}<div class="sr-soft sr-small" style="margin-top:8px">Part of Easy Optimizer Pro.</div>`;
-			return `<div class="sr-ex-row">${exTag}<span>What this tab shows on a Pro site, with sample numbers.</span></div>` + exLock(ghost, box, 'sr-lock--top');
+			const box = `<span class="sr-lock__ic">${ic('users')}</span><h4>${__( 'How fast is your site for real visitors?', 'easy-optimizer' )}</h4><p>${__( 'Google\'s test is one simulated phone in one place. Real-visitor tracking measures the people who actually visit: their phones, their networks, their countries.', 'easy-optimizer' )}</p><p class="sr-ex__fine">${ic('shield', 'sr-ico sr-ico--sm')}${__( 'Off until you switch it on · No cookies · No IP addresses kept · 1 in 4 visits, 4 KB script', 'easy-optimizer' )}</p>${proBtn()}<div class="sr-soft sr-small" style="margin-top:8px">${__( 'Part of Easy Optimizer Pro.', 'easy-optimizer' )}</div>`;
+			return `<div class="sr-ex-row">${exTag}<span>${__( 'What this tab shows on a Pro site, with sample numbers.', 'easy-optimizer' )}</span></div>` + exLock(ghost, box, 'sr-lock--top');
 		}
 		if (!isPro(d)) { return lockedVisitors(d); }
 		if (!Number(d.rum_on)) { return optIn(); }
 		const dv = S.dev === 'mobile' ? 'm' : 'd', devWord = S.dev === 'mobile' ? 'phone' : 'desktop';
 		const rum = d.rum || {}, x = rum.ranges && rum.ranges[S.rg] && rum.ranges[S.rg][dv];
-		let h = `<div class="sr-filters">${devSeg(S)}${seg(S, 'rg', 'Time range', [['7', '7 days'], ['30', '30 days'], ['90', '90 days']])}<span class="sp"></span><span class="sr-next">${ic('shield', 'sr-ico sr-ico--sm')}Tracking on · 1 in ${Number(rum.sample) || 4} visits · no cookies</span></div>`;
+		let h = `<div class="sr-filters">${devSeg(S)}${seg(S, 'rg', __( 'Time range', 'easy-optimizer' ), [['7', __( '7 days', 'easy-optimizer' )], ['30', __( '30 days', 'easy-optimizer' )], ['90', __( '90 days', 'easy-optimizer' )]])}<span class="sp"></span><span class="sr-next">${ic('shield', 'sr-ico sr-ico--sm')}${sprintf( /* translators: %s: a number, e.g. 4 (one visit in this many is measured) */ __( 'Tracking on · 1 in %s visits · no cookies', 'easy-optimizer' ), Number(rum.sample) || 4 )}</span></div>`;
 		if (!x || !x.n) {
-			return h + `<div class="sr-card sr-empty">${ic('users')}<div><b>Waiting for the first visits</b><p>Numbers appear after the first ${devWord} visits are measured, usually within the hour. Visits by logged-in users, like you, aren't measured.</p></div></div>` + sampleNote(S, null);
+			return h + `<div class="sr-card sr-empty">${ic('users')}<div><b>${__( 'Waiting for the first visits', 'easy-optimizer' )}</b><p>${sprintf( /* translators: %s: device, phone or desktop */ __( 'Numbers appear after the first %s visits are measured, usually within the hour. Visits by logged-in users, like you, aren\'t measured.', 'easy-optimizer' ), devWord )}</p></div></div>` + sampleNote(S, null);
 		}
 		h += cwvStrip(x, devWord);
 		h += `<div class="a-vtiles">${FIELD_META.map((m) => {
 			const v = x.p75 ? x.p75[m.k] : null, s = mSt(FIELD[m.k], v), dist = x.dist && x.dist[m.k];
-			return `<button type="button" class="a-vtile${S.vm === m.k ? ' on' : ''}" data-set="vm=${m.k}" aria-pressed="${S.vm === m.k}"><div class="k">${m.name} · ${esc(m.long)}</div><div class="v">${esc(fmt(m.k, v))}</div>${stTag(s)}<div class="sr-small sr-soft" style="margin-top:4px">${dist ? dist[0] + '% of visits good' : 'not enough visits'}</div></button>`;
+			return `<button type="button" class="a-vtile${S.vm === m.k ? ' on' : ''}" data-set="vm=${m.k}" aria-pressed="${S.vm === m.k}"><div class="k">${m.name} · ${esc(m.long)}</div><div class="v">${esc(fmt(m.k, v))}</div>${stTag(s)}<div class="sr-small sr-soft" style="margin-top:4px">${dist ? sprintf( /* translators: %s: percentage */ __( '%s%% of visits good', 'easy-optimizer' ), dist[0] ) : __( 'not enough visits', 'easy-optimizer' )}</div></button>`;
 		}).join('')}</div>`;
 		const meta = FIELD_META.find((m) => m.k === S.vm), thr = FIELD[S.vm], idx = VK[S.vm];
 		const cut = new Date();
@@ -897,9 +983,9 @@
 		const days = ((rum.daily || {})[dv] || []).filter((r) => dayOf(r[0]) >= cut && r[idx] != null);
 		let chart;
 		if (!days.length) {
-			chart = '<p class="sr-muted sr-small">Not enough visits yet to chart this.</p>';
+			chart = `<p class="sr-muted sr-small">${__( 'Not enough visits yet to chart this.', 'easy-optimizer' )}</p>`;
 		} else if (S.cv === 'table') {
-			chart = `<div class="sr-scroll"><table class="sr-table"><thead><tr><th>Day</th><th class="num">p75</th><th>Status</th><th class="num">Visits measured</th></tr></thead><tbody>${days.slice().reverse().map((r) => `<tr><td>${esc(fmtDay(dayOf(r[0])))}</td><td class="num">${esc(fmt(S.vm, r[idx]))}</td><td>${stTag(mSt(thr, r[idx]))}</td><td class="num">${fmtN(r[1])}</td></tr>`).join('')}</tbody></table></div>`;
+			chart = `<div class="sr-scroll"><table class="sr-table"><thead><tr><th>${__( 'Day', 'easy-optimizer' )}</th><th class="num">p75</th><th>${__( 'Status', 'easy-optimizer' )}</th><th class="num">${__( 'Visits measured', 'easy-optimizer' )}</th></tr></thead><tbody>${days.slice().reverse().map((r) => `<tr><td>${esc(fmtDay(dayOf(r[0])))}</td><td class="num">${esc(fmt(S.vm, r[idx]))}</td><td>${stTag(mSt(thr, r[idx]))}</td><td class="num">${fmtN(r[1])}</td></tr>`).join('')}</tbody></table></div>`;
 		} else {
 			const ys = days.map((r) => r[idx]);
 			chart = chartSlot({
@@ -907,22 +993,22 @@
 				dates: days.map((r) => fmtDay(dayOf(r[0]))), short: days.map((r) => fmtShort(dayOf(r[0]))), tags: null,
 				yMin: 0, yMax: Math.max(thr[1] * 1.12, Math.max.apply(null, ys) * 1.12),
 				yTicks: [{ v: 0, label: '0' }, { v: thr[0], label: fmt(S.vm, thr[0]), thr: true }, { v: thr[1], label: fmt(S.vm, thr[1]), thr: true }],
-				ref: null, events: [], fmt: (v) => fmt(S.vm, v), name: meta.name + ' at p75', markers: days.length <= 7, badLast: false,
-				extra: (i) => [['Status', LABEL[mSt(thr, ys[i])]], ['Visits measured', fmtN(days[i][1])]],
-				aria: `${meta.name} at p75 per day, last ${S.rg} days`,
+				ref: null, events: [], fmt: (v) => fmt(S.vm, v), name: sprintf( /* translators: %s: metric name, e.g. LCP */ __( '%s at p75', 'easy-optimizer' ), meta.name ), markers: days.length <= 7, badLast: false,
+				extra: (i) => [[__( 'Status', 'easy-optimizer' ), LABEL[mSt(thr, ys[i])]], [__( 'Visits measured', 'easy-optimizer' ), fmtN(days[i][1])]],
+				aria: sprintf( /* translators: %1$s: metric name, e.g. LCP, %2$s: number of days */ __( '%1$s at p75 per day, last %2$s days', 'easy-optimizer' ), meta.name, S.rg ),
 			}, S.charts);
 		}
-		h += `<div class="sr-card"><div class="sr-card__hd"><h3>${meta.name} (${esc(meta.long.toLowerCase())}), day by day</h3><span class="sp"></span>${viewSeg(S)}<p>75% of ${devWord} visits were at least this fast (the p75). Good is ${esc(fmt(S.vm, thr[0]))} or less, poor is over ${esc(fmt(S.vm, thr[1]))}.</p></div>${chart}</div>`;
+		h += `<div class="sr-card"><div class="sr-card__hd"><h3>${sprintf( /* translators: %1$s: metric name, e.g. LCP, %2$s: another part of this message */ __( '%1$s (%2$s), day by day', 'easy-optimizer' ), meta.name, esc(meta.long.toLowerCase()) )}</h3><span class="sp"></span>${viewSeg(S)}<p>${sprintf( /* translators: %1$s: device, phone or desktop, %2$s: another part of this message, %3$s: another part of this message */ __( '75%% of %1$s visits were at least this fast (the p75). Good is %2$s or less, poor is over %3$s.', 'easy-optimizer' ), devWord, esc(fmt(S.vm, thr[0])), esc(fmt(S.vm, thr[1])) )}</p></div>${chart}</div>`;
 		const val = (r) => r[idx];
 		const pages = (x.pages || []).filter((r) => val(r) != null).sort((a, b) => val(b) - val(a)).map((r) => {
-			const name = r[0] === '(other)' ? 'Other pages' : (r[0] === '/' ? 'Home page' : pageName('https://x' + r[0], false));
-			return `<tr><td><div class="sr-pg"><b>${esc(name)}</b><span>${esc(r[0] === '(other)' ? 'pages with few visits' : r[0])}</span></div></td><td class="num sr-hide-sm">${fmtN(r[1] * (Number(rum.sample) || 4))}</td><td class="num">${esc(fmt(S.vm, val(r)))}</td><td>${stTag(mSt(thr, val(r)))}</td></tr>`;
+			const name = r[0] === '(other)' ? __( 'Other pages', 'easy-optimizer' ) : (r[0] === '/' ? __( 'Home page', 'easy-optimizer' ) : pageName('https://x' + r[0], false));
+			return `<tr><td><div class="sr-pg"><b>${esc(name)}</b><span>${esc(r[0] === '(other)' ? __( 'pages with few visits', 'easy-optimizer' ) : r[0])}</span></div></td><td class="num sr-hide-sm">${fmtN(r[1] * (Number(rum.sample) || 4))}</td><td class="num">${esc(fmt(S.vm, val(r)))}</td><td>${stTag(mSt(thr, val(r)))}</td></tr>`;
 		}).join('');
 		// A country needs MIN_COUNTRY measured visits: with 2 or 3 the p75 is
 		// noise, and "Poor" for a whole country would be a false alarm.
 		const ctry = (x.countries || []).filter((r) => val(r) != null && r[1] >= MIN_COUNTRY).map((r) => `<tr><td><span class="sr-cc">${esc(r[0] === '(other)' ? '…' : r[0])}</span>${esc(country(r[0]))}</td><td class="num sr-hide-sm">${fmtN(r[1] * (Number(rum.sample) || 4))}</td><td class="num">${esc(fmt(S.vm, val(r)))}</td><td>${stTag(mSt(thr, val(r)))}</td></tr>`).join('');
-		const tbl = (first, body) => (body ? `<div class="sr-scroll"><table class="sr-table"><thead><tr><th>${first}</th><th class="num sr-hide-sm">Visits</th><th class="num">${meta.name}</th><th>Status</th></tr></thead><tbody>${body}</tbody></table></div>` : '<p class="sr-muted sr-small">Not enough visits yet.</p>');
-		h += `<div class="a-two"><div class="sr-card"><div class="sr-card__hd"><h3>Pages</h3><p>Slowest first, by ${meta.name} at p75. Visits are estimated from the 1 in ${Number(rum.sample) || 4} measured.</p></div>${tbl('Page', pages)}</div><div class="sr-card"><div class="sr-card__hd"><h3>Countries</h3><p>Where your visitors are, and how fast it is there. Countries with fewer than ${MIN_COUNTRY} measured visits are left out.</p></div>${tbl('Country', ctry)}</div></div>`;
+		const tbl = (first, body) => (body ? `<div class="sr-scroll"><table class="sr-table"><thead><tr><th>${first}</th><th class="num sr-hide-sm">${__( 'Visits', 'easy-optimizer' )}</th><th class="num">${meta.name}</th><th>${__( 'Status', 'easy-optimizer' )}</th></tr></thead><tbody>${body}</tbody></table></div>` : `<p class="sr-muted sr-small">${__( 'Not enough visits yet.', 'easy-optimizer' )}</p>`);
+		h += `<div class="a-two"><div class="sr-card"><div class="sr-card__hd"><h3>${__( 'Pages', 'easy-optimizer' )}</h3><p>${sprintf( /* translators: %1$s: metric name, e.g. LCP, %2$s: a number, e.g. 4 (one visit in this many is measured) */ __( 'Slowest first, by %1$s at p75. Visits are estimated from the 1 in %2$s measured.', 'easy-optimizer' ), meta.name, Number(rum.sample) || 4 )}</p></div>${tbl(__( 'Page', 'easy-optimizer' ), pages)}</div><div class="sr-card"><div class="sr-card__hd"><h3>${__( 'Countries', 'easy-optimizer' )}</h3><p>${sprintf( /* translators: %s: smallest number of visits */ __( 'Where your visitors are, and how fast it is there. Countries with fewer than %s measured visits are left out.', 'easy-optimizer' ), MIN_COUNTRY )}</p></div>${tbl(__( 'Country', 'easy-optimizer' ), ctry)}</div></div>`;
 		return h + sampleNote(S, x);
 	}
 
@@ -959,6 +1045,63 @@
 		else if (a === 'rmpage') { pagePrefs(S, { remove: t.dataset.url }, t); }
 		else if (a === 'addpage') { addPage(S, t.closest('[data-form="addpage"]')); }
 		else if (a === 'rum') { pagePrefs(S, { rum: Number(t.dataset.on) }, t); }
+		else if (a === 'try') { tryAct(S, 'POST', '/speed/try', { opt: t.dataset.opt }, t); }
+		else if (a === 'tryundo') { tryAct(S, 'POST', '/speed/try/undo', {}, t); }
+		else if (a === 'tryclear') { tryAct(S, 'POST', '/speed/try/clear', {}, t); }
+		else if (a === 'errapply') { errAct(S, '/speed/errors/apply', { key: t.dataset.key }, t, __( 'Added to Delay JavaScript\'s exclusions.', 'easy-optimizer' )); }
+		else if (a === 'errundo') { errAct(S, '/speed/errors/undo', { key: t.dataset.key }, t, __( 'Taken out of Delay JavaScript\'s exclusions.', 'easy-optimizer' )); }
+		else if (a === 'errdismiss') { errAct(S, '/speed/errors/dismiss', { key: t.dataset.key }, t, ''); }
+		else if (a === 'errauto') { errAct(S, '/speed/errors/auto', { on: t.checked ? 1 : 0 }, t, t.checked ? __( 'Exclusions will be added for you.', 'easy-optimizer' ) : __( 'Exclusions will only be suggested.', 'easy-optimizer' )); }
+	}
+	// (audit 06) Settings the server changed reach the app's copy,
+	// so a later Save can't put them back.
+	function applySettings(S, set) {
+		if (set && typeof set === 'object' && Object.keys(set).length && S.o.applyServer) { S.o.applyServer(set); }
+	}
+	function tryAct(S, m, path, body, btn) {
+		if (btn) { btn.disabled = true; }
+		return S.api(m, path, body).then((r) => {
+			if (!S.alive) { return; }
+			S.data.try = r.try || null;
+			applySettings(S, r.settings);
+			render(S);
+			tryWatch(S);
+		}).catch((err) => {
+			S.toast(err.message, 'error');
+			if (btn) { btn.disabled = false; }
+		});
+	}
+	function tryWatch(S) {
+		clearTimeout(S.tryPoll);
+		if (!S.data || !tryRunning(S.data.try)) { return; }
+		S.tryPoll = setTimeout(() => {
+			S.api('GET', '/speed/try').then((r) => {
+				if (!S.alive) { return; }
+				const was = S.data.try;
+				S.data.try = r.try || null;
+				applySettings(S, r.settings);
+				if (tryRunning(S.data.try)) {
+					if (!was || was.step !== S.data.try.step) { render(S); }
+					tryWatch(S);
+					return;
+				}
+				// Finished: the new test's scores and tips.
+				load(S, true);
+			}).catch(() => tryWatch(S));
+		}, 6000);
+	}
+	function errAct(S, path, body, btn, ok) {
+		if (btn) { btn.disabled = true; }
+		return S.api('POST', path, body).then((r) => {
+			if (!S.alive) { return; }
+			if (r.errors !== undefined) { S.data.js_errors = r.errors; }
+			applySettings(S, r.settings);
+			if (ok) { S.toast(ok, 'ok'); }
+			render(S);
+		}).catch((err) => {
+			S.toast(err.message, 'error');
+			if (btn) { btn.disabled = false; }
+		});
 	}
 	function change(S, e) {
 		const t = e.target;
@@ -976,7 +1119,7 @@
 	function pagePrefs(S, body, btn) {
 		if (btn) { btn.disabled = true; }
 		return S.api('POST', '/speed/prefs', body).then((r) => {
-			S.toast(r.message || 'Saved.', 'ok');
+			S.toast(r.message || __( 'Saved.', 'easy-optimizer' ), 'ok');
 			return load(S, true);
 		}).catch((err) => {
 			S.toast(err.message, 'error');
@@ -992,7 +1135,7 @@
 			S.api('POST', '/speed/test', { url: page.url }).then((r) => {
 				S.jobs = S.jobs.filter((j) => j !== 'pending').concat([r.job.job]);
 				if (r.tests) { d.tests = r.tests; }
-				S.toast('Test started. Results in about a minute.', 'ok');
+				S.toast(__( 'Test started. Results in about a minute.', 'easy-optimizer' ), 'ok');
 				render(S);
 				watchJobs(S);
 			}).catch((err) => {
@@ -1020,7 +1163,7 @@
 						return;
 					}
 					S.freeRun = false;
-					S.toast(p && p.job && p.job.status === 'error' ? (p.job.message || 'The speed test failed.') : 'Speed test complete.', p && p.job && p.job.status === 'error' ? 'error' : 'ok');
+					S.toast(p && p.job && p.job.status === 'error' ? (p.job.message || __( 'The speed test failed.', 'easy-optimizer' )) : __( 'Speed test complete.', 'easy-optimizer' ), p && p.job && p.job.status === 'error' ? 'error' : 'ok');
 					load(S, true);
 				}).catch(() => { S.poll = setTimeout(tick, 8000); });
 			};
@@ -1048,9 +1191,9 @@
 					S.jobs = S.jobs.filter((x) => x !== id);
 					if (j.status === 'done' && j.result) {
 						const m = j.result.mobile, k = j.result.desktop;
-						S.toast(`Test finished: phone ${m ? m[1] : '–'}, desktop ${k ? k[1] : '–'}.`, 'ok');
+						S.toast(sprintf( /* translators: %1$s: another part of this message, %2$s: another part of this message */ __( 'Test finished: phone %1$s, desktop %2$s.', 'easy-optimizer' ), m ? m[1] : '–', k ? k[1] : '–' ), 'ok');
 					} else if (j.status === 'failed') {
-						S.toast("Couldn't test the page: " + jobErr(j.error) + '.', 'error');
+						S.toast(sprintf( /* translators: %s: why the test failed */ __( 'Couldn\'t test the page: %s.', 'easy-optimizer' ), jobErr(j.error) ), 'error');
 					}
 				});
 				if (finished) { load(S, true); } else { watchJobs(S); }
@@ -1080,26 +1223,26 @@
 			return ''; // the card's Open Speed Insights button does this job
 		}
 		if (d.tier === 'ended') {
-			return wrap(false, 'trend', '<b>Your Pro trial has ended.</b> Speed Insights keeps the results it collected.', btn('Speed Insights →'));
+			return wrap(false, 'trend', `<b>${__( 'Your Pro trial has ended.', 'easy-optimizer' )}</b> ${__( 'Speed Insights keeps the results it collected.', 'easy-optimizer' )}`, btn(__( 'Speed Insights →', 'easy-optimizer' )));
 		}
 		const x = d.drop;
 		if (x && x.to) {
 			const ev = (x.events || []).filter((e) => e[1] !== 'cache_cleared').slice(-1)[0];
-			return wrap(true, 'down', `<b>Phone score dropped from ${Number(x.from)} to ${Number(x.to)}</b> on ${esc(fmtDay(D(x.at)))}${ev ? ', after ' + esc(midSentence(eventText(ev[1], ev[2]))) : ''}.`, btn('See what changed', true));
+			return wrap(true, 'down', `<b>${sprintf( /* translators: %1$s: phone score before, %2$s: phone score now */ __( 'Phone score dropped from %1$s to %2$s', 'easy-optimizer' ), Number(x.from), Number(x.to) )}</b> ${sprintf( /* translators: %1$s: another part of this message, %2$s: another part of this message */ __( 'on %1$s%2$s.', 'easy-optimizer' ), esc(fmtDay(D(x.at))), ev ? sprintf( /* translators: %s: another part of this message */ __( ', after %s', 'easy-optimizer' ), esc(midSentence(eventText(ev[1], ev[2]))) ) : '' )}`, btn(__( 'See what changed', 'easy-optimizer' ), true));
 		}
 		const m = d.latest && d.latest.mobile, k = d.latest && d.latest.desktop;
 		if (!m) {
-			return wrap(false, 'calendar', '<b>Speed Insights:</b> your first Pro test runs within a few minutes.', btn('Speed Insights →'));
+			return wrap(false, 'calendar', `<b>${__( 'Speed Insights:', 'easy-optimizer' )}</b> ${__( 'your first Pro test runs within a few minutes.', 'easy-optimizer' )}`, btn(__( 'Speed Insights →', 'easy-optimizer' )));
 		}
-		const visitors = d.rum_fast != null && Number(d.rum_on) ? ` · Real visitors ${stTag(fastSt(d.rum_fast), d.rum_fast + '% fast')}` : '';
+		const visitors = d.rum_fast != null && Number(d.rum_on) ? sprintf( /* translators: %s: another part of this message */ __( ' · Real visitors %s', 'easy-optimizer' ), stTag(fastSt(d.rum_fast), sprintf( /* translators: %s: percentage */ __( '%s%% fast', 'easy-optimizer' ), d.rum_fast )) ) : '';
 		let lead;
 		if (d.tier === 'trial' && d.before_pro && d.before_pro.mobile != null) {
-			lead = `<b>Pro trial:</b> phone ${Number(d.before_pro.mobile)} → ${m[1]}${d.next ? ' · next check ' + esc(nextTxt(d.next)) : ''}`;
+			lead = `<b>${__( 'Pro trial:', 'easy-optimizer' )}</b> ${sprintf( /* translators: %1$s: phone score before Pro, %2$s: phone score now */ __( 'phone %1$s → %2$s', 'easy-optimizer' ), Number(d.before_pro.mobile), m[1] )}${d.next ? sprintf( /* translators: %s: another part of this message */ __( ' · next check %s', 'easy-optimizer' ), esc(nextTxt(d.next)) ) : ''}`;
 		} else {
 			const p = d.prev && d.prev.mobile;
-			lead = `<b>Latest test, ${esc(fmtDay(D(m[0])))}:</b> phone ${m[1]}${k ? ' · desktop ' + k[1] : ''} ${p ? deltaTxt(m[1] - p[1], 'since the test before') : ''}`;
+			lead = `<b>${sprintf( /* translators: %s: another part of this message */ __( 'Latest test, %s:', 'easy-optimizer' ), esc(fmtDay(D(m[0]))) )}</b> phone ${m[1]}${k ? sprintf( /* translators: %s: desktop score */ __( ' · desktop %s', 'easy-optimizer' ), k[1] ) : ''} ${p ? deltaTxt(m[1] - p[1], __( 'since the test before', 'easy-optimizer' )) : ''}`;
 		}
-		return wrap(false, 'calendar', lead + visitors, btn('Speed Insights →'));
+		return wrap(false, 'calendar', lead + visitors, btn(__( 'Speed Insights →', 'easy-optimizer' )));
 	}
 
 	/* ═══════════════ Posts list column ═══════════════ */
@@ -1150,9 +1293,9 @@
 				if (act !== cfg.bulk) { return; }
 				e.preventDefault();
 				const picked = Array.prototype.map.call(form.querySelectorAll('input[name="post[]"]:checked'), (i) => Number(i.value));
-				if (!picked.length) { ownToast('Tick the posts to test first.'); return; }
+				if (!picked.length) { ownToast(__( 'Tick the posts to test first.', 'easy-optimizer' )); return; }
 				if (colOut(C.meta) && C.meta.pro) { outModal(C); return; }
-				if (picked.length > 20) { ownToast('Up to 20 at a time. The first 20 are being started.'); }
+				if (picked.length > 20) { ownToast(__( 'Up to 20 at a time. The first 20 are being started.', 'easy-optimizer' )); }
 				startTests(C, picked.slice(0, 20), true);
 				form.querySelectorAll('input[name="post[]"]:checked, #cb-select-all-1, #cb-select-all-2').forEach((i) => { i.checked = false; });
 			});
@@ -1161,14 +1304,18 @@
 	}
 	function leftText(m, speed) {
 		if (m.left < 0) { return ''; }
-		return `${Number(m.left)} of ${Number(m.limit)} ${speed ? 'speed ' : ''}${plural(Number(m.limit), 'test', 'tests')} left today`;
+		return speed
+			/* translators: %1$s: tests left, %2$s: tests a day. */
+			? sprintf( _n( '%1$s of %2$s speed test left today', '%1$s of %2$s speed tests left today', Number(m.limit), 'easy-optimizer' ), Number(m.left), Number(m.limit) )
+			/* translators: %1$s: tests left, %2$s: tests a day. */
+			: sprintf( _n( '%1$s of %2$s test left today', '%1$s of %2$s tests left today', Number(m.limit), 'easy-optimizer' ), Number(m.left), Number(m.limit) );
 	}
 	/** (2.9.0) A free site with no own Google key that has used today's tests. */
 	function colOut(m) {
 		return (m.tier || 'free') === 'free' && Number(m.left) === 0;
 	}
 	function outModal(C) {
-		modal('No free tests left today', `You get ${Number(C.meta.limit) || 3} free speed tests a day, and more tomorrow. Easy Optimizer Pro gives you 10 a day, tests up to 5 pages every week and emails you when a score drops. Free for 14 days.`, 'Try Pro free for 14 days', C.meta.pro);
+		modal(__( 'No free tests left today', 'easy-optimizer' ), sprintf( /* translators: %s: tests allowed a day */ __( 'You get %s free speed tests a day, and more tomorrow. Easy Optimizer Pro gives you 10 a day, tests up to 5 pages every week and emails you when a score drops. Free for 14 days.', 'easy-optimizer' ), Number(C.meta.limit) || 3 ), __( 'Try Pro free for 14 days', 'easy-optimizer' ), C.meta.pro);
 	}
 	function paintAll(C) {
 		Object.keys(C.cells).forEach((id) => paint(C, id));
@@ -1176,7 +1323,7 @@
 		if (l) {
 			const t = leftText(C.meta, true);
 			l.innerHTML = colOut(C.meta) && C.meta.pro
-				? `${ic('trend', 'sr-ico sr-ico--sm')}No free speed tests left today · <a href="${esc(C.meta.pro)}">Get 10 a day with Pro</a>`
+				? `${ic('trend', 'sr-ico sr-ico--sm')}${__( 'No free speed tests left today ·', 'easy-optimizer' )} <a href="${esc(C.meta.pro)}">${__( 'Get 10 a day with Pro', 'easy-optimizer' )}</a>`
 				: (t ? `${ic('trend', 'sr-ico sr-ico--sm')}${esc(t)}` : '');
 		}
 	}
@@ -1191,30 +1338,30 @@
 	function cellHtml(c, m) {
 		const tier = m.tier || 'free', paid = tier === 'paid', pro = paid || tier === 'trial';
 		const ib = (act, icon, label, cls) => `<button type="button" class="ca__ib${cls ? ' ' + cls : ''}" data-eosr-act="${act}" data-id="${c.id}" title="${esc(label)}" aria-label="${esc(label)}">${ic(icon, 'sr-ico sr-ico--sm')}</button>`;
-		const report = `<a class="ca__ib" href="${esc(m.report)}" title="Speed Insights" aria-label="Speed Insights">${ic('trend', 'sr-ico sr-ico--sm')}</a>`;
+		const report = `<a class="ca__ib" href="${esc(m.report)}" title="${__( 'Speed Insights', 'easy-optimizer' )}" aria-label="${__( 'Speed Insights', 'easy-optimizer' )}">${ic('trend', 'sr-ico sr-ico--sm')}</a>`;
 		switch (c.kind) {
 			case 'never':
-				return `<div class="ca"><button type="button" class="ca__btn" data-eosr-act="test" data-id="${c.id}" title="Test this page on phone and desktop">${ic('play', 'sr-ico sr-ico--sm')}Test</button></div>`;
-			case 'queued': return '<div class="ca"><span class="ca__spin" title="One test at a time, about a minute each"><span class="sr-spinner"></span>Waiting</span></div>';
-			case 'testing': return '<div class="ca"><span class="ca__spin" title="Phone and desktop, about a minute"><span class="sr-spinner"></span>Testing</span></div>';
-			case 'draft': return '<div class="ca"><span class="ca__meta" title="Drafts and private pages can\'t be tested">Not public</span></div>';
-			case 'failed': return `<div class="ca"><span class="ca__err">${shape('poor')} Couldn't test</span><span class="ca__meta">${esc(c.err || 'the test failed')}</span><span class="ca__acts">${ib('test', 'refresh', 'Try again')}</span></div>`;
-			case 'waiting': return `<div class="ca"><span class="ca__meta"><span class="sr-tag sr-tag--brand">Weekly</span> First test within the hour</span><span class="ca__acts">${c.home ? '' : ib('unmon', 'x', 'Stop monitoring')}${report}</span></div>`;
+				return `<div class="ca"><button type="button" class="ca__btn" data-eosr-act="test" data-id="${c.id}" title="${__( 'Test this page on phone and desktop', 'easy-optimizer' )}">${ic('play', 'sr-ico sr-ico--sm')}${__( 'Test', 'easy-optimizer' )}</button></div>`;
+			case 'queued': return `<div class="ca"><span class="ca__spin" title="${__( 'One test at a time, about a minute each', 'easy-optimizer' )}"><span class="sr-spinner"></span>${__( 'Waiting', 'easy-optimizer' )}</span></div>`;
+			case 'testing': return `<div class="ca"><span class="ca__spin" title="${__( 'Phone and desktop, about a minute', 'easy-optimizer' )}"><span class="sr-spinner"></span>${__( 'Testing', 'easy-optimizer' )}</span></div>`;
+			case 'draft': return `<div class="ca"><span class="ca__meta" title="${__( 'Drafts and private pages can\'t be tested', 'easy-optimizer' )}">${__( 'Not public', 'easy-optimizer' )}</span></div>`;
+			case 'failed': return `<div class="ca"><span class="ca__err">${shape('poor')} ${__( 'Couldn\'t test', 'easy-optimizer' )}</span><span class="ca__meta">${esc(c.err || __( 'the test failed', 'easy-optimizer' ))}</span><span class="ca__acts">${ib('test', 'refresh', __( 'Try again', 'easy-optimizer' ))}</span></div>`;
+			case 'waiting': return `<div class="ca"><span class="ca__meta"><span class="sr-tag sr-tag--brand">${__( 'Weekly', 'easy-optimizer' )}</span> ${__( 'First test within the hour', 'easy-optimizer' )}</span><span class="ca__acts">${c.home ? '' : ib('unmon', 'x', __( 'Stop monitoring', 'easy-optimizer' ))}${report}</span></div>`;
 			default: break;
 		}
 		const mon = c.kind === 'monitored';
 		const ph = c.ph || [], dk = c.dk || [];
-		let h = `<div class="ca"><div class="ca__row"><span class="ca__dev" title="Phone">${ic('phone', 'sr-ico sr-ico--sm')}</span>${pill(ph[0] != null ? ph[0] : null)}<span class="ca__dev" title="Desktop">${ic('desktop', 'sr-ico sr-ico--sm')}</span>${pill(dk[0] != null ? dk[0] : null)}</div>`;
+		let h = `<div class="ca"><div class="ca__row"><span class="ca__dev" title="${__( 'Phone', 'easy-optimizer' )}">${ic('phone', 'sr-ico sr-ico--sm')}</span>${pill(ph[0] != null ? ph[0] : null)}<span class="ca__dev" title="${__( 'Desktop', 'easy-optimizer' )}">${ic('desktop', 'sr-ico sr-ico--sm')}</span>${pill(dk[0] != null ? dk[0] : null)}</div>`;
 		const lcp = ph[1] != null ? `<span class="ca__nb">LCP ${esc(fmt('lcp', ph[1]))}</span>` : '';
-		h += `<span class="ca__meta">${mon ? '<span class="sr-tag sr-tag--brand">Weekly</span> ' : ''}${c.at ? `<span class="ca__nb" title="Tested ${esc(ago(c.at))}">${esc(ago(c.at))}</span> ` : ''}${lcp}</span>`;
-		if (m.rum && c.rum) { h += `<span class="ca__visit" title="Real visitors">${ic('users', 'sr-ico sr-ico--sm')}${stTag(mSt(FIELD.lcp, c.rum))}<span>LCP ${esc(fmt('lcp', c.rum))}</span></span>`; }
+		h += `<span class="ca__meta">${mon ? `<span class="sr-tag sr-tag--brand">${__( 'Weekly', 'easy-optimizer' )}</span> ` : ''}${c.at ? `<span class="ca__nb" title="${sprintf( /* translators: %s: another part of this message */ __( 'Tested %s', 'easy-optimizer' ), esc(ago(c.at)) )}">${esc(ago(c.at))}</span> ` : ''}${lcp}</span>`;
+		if (m.rum && c.rum) { h += `<span class="ca__visit" title="${__( 'Real visitors', 'easy-optimizer' )}">${ic('users', 'sr-ico sr-ico--sm')}${stTag(mSt(FIELD.lcp, c.rum))}<span>LCP ${esc(fmt('lcp', c.rum))}</span></span>`; }
 		const acts = [];
 		if (mon) {
-			acts.push(ib('test', 'refresh', 'Test now'));
-			if (!c.home) { acts.push(ib('unmon', 'x', 'Stop monitoring')); }
+			acts.push(ib('test', 'refresh', __( 'Test now', 'easy-optimizer' )));
+			if (!c.home) { acts.push(ib('unmon', 'x', __( 'Stop monitoring', 'easy-optimizer' ))); }
 		} else {
-			acts.push(ib('test', 'refresh', 'Test again'));
-			acts.push(paid ? ib('mon', 'calendar', 'Test every Monday') : ib(pro ? 'trialmon' : 'promon', 'calendar', 'Test every Monday (Pro)', 'lock'));
+			acts.push(ib('test', 'refresh', __( 'Test again', 'easy-optimizer' )));
+			acts.push(paid ? ib('mon', 'calendar', __( 'Test every Monday', 'easy-optimizer' )) : ib(pro ? 'trialmon' : 'promon', 'calendar', __( 'Test every Monday (Pro)', 'easy-optimizer' ), 'lock'));
 		}
 		acts.push(report);
 		return h + `<span class="ca__acts">${acts.join('')}</span></div>`;
@@ -1232,12 +1379,12 @@
 				if (r.meta) { C.meta = r.meta; }
 				if (r.cell && C.cells[id]) { C.cells[id].c = r.cell; }
 				paintAll(C);
-				ownToast(r.message || 'Saved.');
+				ownToast(r.message || __( 'Saved.', 'easy-optimizer' ));
 			}).catch((err) => { t.disabled = false; ownToast(err.message); });
 		} else if (a === 'trialmon') {
-			modal('Watch more pages with paid Pro', 'During your trial, Pro tests your home page. Paid Pro tests up to 5 pages every week, on phone and desktop, and emails you if one gets slower.', 'Keep Pro', C.meta.pro);
+			modal(__( 'Watch more pages with paid Pro', 'easy-optimizer' ), __( 'During your trial, Pro tests your home page. Paid Pro tests up to 5 pages every week, on phone and desktop, and emails you if one gets slower.', 'easy-optimizer' ), __( 'Keep Pro', 'easy-optimizer' ), C.meta.pro);
 		} else if (a === 'promon') {
-			modal('Watch your speed every week', 'Easy Optimizer Pro tests your home page and up to 4 more pages every Monday, keeps 12 months of history, emails you when a score drops and shows how fast your site is for real visitors. Free for 14 days.', 'Try Pro free for 14 days', C.meta.pro);
+			modal(__( 'Watch your speed every week', 'easy-optimizer' ), __( 'Easy Optimizer Pro tests your home page and up to 4 more pages every Monday, keeps 12 months of history, emails you when a score drops and shows how fast your site is for real visitors. Free for 14 days.', 'easy-optimizer' ), __( 'Try Pro free for 14 days', 'easy-optimizer' ), C.meta.pro);
 		}
 	}
 	function startTests(C, ids, bulk) {
@@ -1249,7 +1396,7 @@
 			paintAll(C);
 			let msg = r.message || '';
 			if (bulk && r.skipped && r.started) { msg += ` ${Number(r.skipped)} skipped (drafts, already testing or out of tests).`; }
-			if (!msg && !r.started) { msg = 'Nothing to test: drafts and pages already being tested are skipped.'; }
+			if (!msg && !r.started) { msg = __( 'Nothing to test: drafts and pages already being tested are skipped.', 'easy-optimizer' ); }
 			if (msg) { ownToast(msg.trim()); }
 			maybePoll(C);
 		}).catch((err) => {

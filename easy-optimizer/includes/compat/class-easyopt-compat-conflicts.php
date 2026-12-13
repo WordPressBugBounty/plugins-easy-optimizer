@@ -1612,7 +1612,7 @@ class EasyOpt_Compat_Conflicts {
         return array(
             'easyopt_cache'                 => __( 'Page Cache', 'easy-optimizer' ),
             'easyopt_cache_preload'         => __( 'Cache Preload', 'easy-optimizer' ),
-            'easyopt_cache_gzip'            => __( 'Gzip', 'easy-optimizer' ),
+            'easyopt_cache_gzip'            => _x( 'Gzip', 'compression setting name', 'easy-optimizer' ),
             'easyopt_cache_browser_caching' => __( 'Browser Caching', 'easy-optimizer' ),
             'easyopt_object_cache'          => __( 'Object Cache', 'easy-optimizer' ),
             'easyopt_lazy_images'           => __( 'Lazy Load', 'easy-optimizer' ),
@@ -1845,7 +1845,7 @@ class EasyOpt_Compat_Conflicts {
                             esc_html__( 'Go to Plugins', 'easy-optimizer' )
                         );
                     }
-                    echo ' &nbsp; ' . EasyOpt_Notices::link( 'compat_hijack', $hijack_stamp, __( 'Dismiss', 'easy-optimizer' ) ); // phpcs:ignore WordPress.Security.EscapeOutput
+                    echo ' &nbsp; ' . EasyOpt_Notices::link( 'compat_hijack', $hijack_stamp, _x( 'Dismiss', 'notice button', 'easy-optimizer' ) ); // phpcs:ignore WordPress.Security.EscapeOutput
                 }
                 echo '</p>';
                 echo '</div>';

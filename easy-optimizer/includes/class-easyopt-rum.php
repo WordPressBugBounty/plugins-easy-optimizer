@@ -31,6 +31,22 @@ class EasyOpt_RUM {
 
 	public static function init() {
 		add_action( 'wp_footer', array( __CLASS__, 'print_loader' ), 99 );
+		// (audit 06 E7) Script errors on pages where Delay JS runs.
+		if ( class_exists( 'EasyOpt_JS_Errors' ) ) {
+			add_action( 'wp_head', array( 'EasyOpt_JS_Errors', 'print_catcher' ), 0 );
+		}
+	}
+
+	/** (audit 06) A page view that may be measured: a visitor's, on a normal page. */
+	public static function measurable() {
+		if ( is_admin() || is_feed() || is_preview() || is_user_logged_in() || is_customize_preview() || is_404() || is_search() ) {
+			return false;
+		}
+		if ( ( function_exists( 'amp_is_request' ) && amp_is_request() ) || ( defined( 'REST_REQUEST' ) && REST_REQUEST ) ) {
+			return false;
+		}
+		$c = get_option( self::OPT );
+		return is_array( $c ) && ! empty( $c['url'] ) && ! empty( $c['account'] );
 	}
 
 	/**
@@ -59,18 +75,17 @@ class EasyOpt_RUM {
 	public static function print_loader() {
 		// (2.9.1) Not on search results either: their paths hold what
 		// visitors typed.
-		if ( is_admin() || is_feed() || is_preview() || is_user_logged_in() || is_customize_preview() || is_404() || is_search() ) {
+		if ( ! self::measurable() ) {
 			return;
 		}
-		if ( ( function_exists( 'amp_is_request' ) && amp_is_request() ) || ( defined( 'REST_REQUEST' ) && REST_REQUEST ) ) {
-			return;
-		}
-		$c = get_option( self::OPT );
-		if ( ! is_array( $c ) || empty( $c['url'] ) || empty( $c['account'] ) ) {
-			return;
-		}
+		$c   = get_option( self::OPT );
 		$src = add_query_arg( 'ver', defined( 'EASYOPT_VERSION' ) ? EASYOPT_VERSION : '1', EASYOPT_URL . 'assets/easyopt-rum.js' );
-		$cfg = wp_json_encode( array( 'u' => (string) $c['url'], 'a' => (string) $c['account'] ) );
+		$cfg = array( 'u' => (string) $c['url'], 'a' => (string) $c['account'] );
+		// (audit 06 E7) Where the page's script errors go: this site.
+		if ( class_exists( 'EasyOpt_JS_Errors' ) && EasyOpt_JS_Errors::delay_here() ) {
+			$cfg['e'] = esc_url_raw( rest_url( 'easyopt/v1/rum/errors' ) );
+		}
+		$cfg = wp_json_encode( $cfg );
 		// (2.9.1) With a cookie banner that uses the WP Consent API, only
 		// visitors who allowed statistics are measured: at once when they
 		// already have, or when they allow it (web-vitals still reads the

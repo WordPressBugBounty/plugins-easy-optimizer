@@ -2222,7 +2222,10 @@ class EasyOpt_Cache_Preload {
                 self::governor_record( $gov_ms, 429, 60 );
                 set_transient(
                     'easyopt_cache_preload_paused_reason',
-                    sprintf( 'firewall challenge (%s) — allowlist the server IP', $vendor ),
+                    'Cloudflare' === $vendor
+                        ? __( 'Cloudflare is challenging the warm-up requests. Allow your server\'s IP address in Cloudflare (Security → WAF → Tools), then the warm-up resumes.', 'easy-optimizer' )
+                        /* translators: %s: firewall name, such as Sucuri or AWS WAF. */
+                        : sprintf( __( '%s is challenging the warm-up requests. Allow your server\'s IP address there, then the warm-up resumes.', 'easy-optimizer' ), $vendor ),
                     10 * MINUTE_IN_SECONDS
                 );
                 throw new EasyOpt_Queue_Defer_Exception(

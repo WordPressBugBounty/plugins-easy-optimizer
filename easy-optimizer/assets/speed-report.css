@@ -186,6 +186,21 @@
 .sr .sr-fix__t p { margin: 2px 0 6px; color: var(--sr-sub); font-size: 12.5px; }
 .sr-impact { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 6px; }
 .sr-fix__t .sr-impact .sr-btn { margin-right: 4px; }
+/* (audit 06) Try it, and script errors from real visitors */
+.sr-fix__n--ok { background: var(--sr-g-soft); color: var(--sr-g-fg); }
+.sr-tag--g { background: var(--sr-g-soft); color: var(--sr-g-fg); }
+.sr .sr-try { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 10px 12px; margin: 0 0 8px; border-radius: 10px; background: #f8fafc; color: var(--sr-sub); font-size: 13px; }
+.sr .sr-try b { color: var(--sr-ink); font-weight: 600; }
+.sr .sr-try > span:first-child { flex: 1 1 260px; }
+.sr .sr-try.is-ok { background: #ecfdf5; color: var(--sr-g-fg); }
+.sr .sr-try.is-ok b { color: var(--sr-g-fg); }
+.sr .sr-try.is-run { display: block; background: var(--sr-brand-soft2); color: var(--sr-brand-deep); font-weight: 600; }
+.sr .sr-try__line { display: flex; align-items: center; gap: 10px; }
+.sr .sr-try__bar { height: 6px; border-radius: 99px; background: #e4dfff; margin-top: 8px; overflow: hidden; }
+.sr .sr-try__bar i { display: block; height: 100%; border-radius: 99px; background: var(--sr-brand); transition: width .4s ease; }
+.sr .sr-try__acts { display: inline-flex; gap: 6px; margin-left: auto; }
+.sr .sr-errauto { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-top: 8px; padding-top: 12px; border-top: 1px solid var(--sr-line2); }
+.sr .sr-errauto label { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; }
 
 /* report layout */
 .a-hero { display: grid; grid-template-columns: minmax(230px, 280px) 1fr; gap: 16px; margin-bottom: 16px; }

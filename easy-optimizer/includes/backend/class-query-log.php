@@ -255,19 +255,19 @@ final class Query_Log {
         $u = strtoupper( $sql );
 
         if ( false !== strpos( $u, 'SQL_CALC_FOUND_ROWS' ) ) {
-            $f[] = 'Uses SQL_CALC_FOUND_ROWS — pass no_found_rows=true to the calling WP_Query when pagination totals are not needed.';
+            $f[] = __( 'Uses SQL_CALC_FOUND_ROWS — pass no_found_rows=true to the calling WP_Query when pagination totals are not needed.', 'easy-optimizer' );
         }
         if ( false !== strpos( $u, 'ORDER BY RAND' ) ) {
-            $f[] = 'ORDER BY RAND() forces a full sort of every matching row — replace with a random-offset pick or a cached random set.';
+            $f[] = __( 'ORDER BY RAND() forces a full sort of every matching row — replace with a random-offset pick or a cached random set.', 'easy-optimizer' );
         }
         if ( preg_match( '/LIKE\s+\'?_?(site_)?transient/i', $sql ) ) {
-            $f[] = 'Scans transient rows by LIKE — usually expired-transient bloat. Run Database → Cleanup → Expired Transients.';
+            $f[] = __( 'Scans transient rows by LIKE — usually expired-transient bloat. Run Backend → Database Cleanup (expired transients).', 'easy-optimizer' );
         }
         if ( false !== strpos( $sql, 'wp_postmeta' ) && preg_match( '/meta_key\s*=\s*\?\s*AND\s*meta_value/i', $sql ) ) {
-            $f[] = 'Filters wp_postmeta by meta_key + meta_value — a classic unindexed pattern. A composite index on meta_key(191), meta_value(100) can help (adds write overhead; test first).';
+            $f[] = __( 'Filters wp_postmeta by meta_key + meta_value — a classic unindexed pattern. A composite index on meta_key(191), meta_value(100) can help (adds write overhead; test first).', 'easy-optimizer' );
         }
         if ( false !== strpos( $sql, 'wp_options' ) && false !== stripos( $sql, 'autoload' ) ) {
-            $f[] = 'Touches the autoloaded-options set — check Database → Autoload Health for oversized autoloaded options.';
+            $f[] = __( 'Touches the autoloaded-options set — check Backend → Autoload Health for oversized autoloaded options.', 'easy-optimizer' );
         }
         if ( preg_match( '/^SELECT /i', $sql ) && false === strpos( $u, ' LIMIT ' )
              && ( false !== strpos( $sql, 'wp_posts' ) || false !== strpos( $sql, 'wp_postmeta' ) ) ) {

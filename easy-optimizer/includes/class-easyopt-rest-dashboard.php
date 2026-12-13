@@ -977,7 +977,7 @@ class EasyOpt_Rest_Dashboard {
         $autoload    = $request->get_param( 'autoload' ); // 'yes' or 'no'
 
         if ( '' === $option_name ) {
-            return new WP_Error( 'easyopt_missing_param', 'option_name is required.', array( 'status' => 400 ) );
+            return new WP_Error( 'easyopt_missing_param', __( 'Choose an option first.', 'easy-optimizer' ), array( 'status' => 400 ) );
         }
         if ( ! in_array( $autoload, array( 'yes', 'no' ), true ) ) {
             return new WP_Error( 'easyopt_invalid_param', 'autoload must be "yes" or "no".', array( 'status' => 400 ) );
@@ -1277,7 +1277,7 @@ class EasyOpt_Rest_Dashboard {
         $imported = isset( $params['settings'] ) ? (array) $params['settings'] : array();
 
         if ( empty( $imported ) ) {
-            return rest_ensure_response( array( 'success' => false, 'message' => 'No settings provided.' ) );
+            return rest_ensure_response( array( 'success' => false, 'message' => __( 'The file has no settings in it.', 'easy-optimizer' ) ) );
         }
 
         // Validate against the registry — only accept known keys.
@@ -1309,7 +1309,7 @@ class EasyOpt_Rest_Dashboard {
         }
 
         if ( empty( $valid ) ) {
-            return rest_ensure_response( array( 'success' => false, 'message' => 'No valid settings found in import.' ) );
+            return rest_ensure_response( array( 'success' => false, 'message' => __( 'None of the settings in this file belong to Easy Optimizer.', 'easy-optimizer' ) ) );
         }
 
         // (2.3.3) Save through the REAL pipeline. The old direct
@@ -1366,14 +1366,14 @@ class EasyOpt_Rest_Dashboard {
 
     public static function objectcache_status() {
         if ( ! class_exists( 'EasyOpt_Object_Cache_Manager' ) ) {
-            return rest_ensure_response( array( 'success' => false, 'message' => 'Object cache module unavailable.' ) );
+            return rest_ensure_response( array( 'success' => false, 'message' => __( 'The object cache part of Easy Optimizer isn\'t loaded. Reload the page and try again.', 'easy-optimizer' ) ) );
         }
         return rest_ensure_response( array( 'success' => true, 'status' => EasyOpt_Object_Cache_Manager::get_status() ) );
     }
 
     public static function objectcache_flush() {
         if ( ! class_exists( 'EasyOpt_Object_Cache_Manager' ) ) {
-            return rest_ensure_response( array( 'success' => false, 'message' => 'Object cache module unavailable.' ) );
+            return rest_ensure_response( array( 'success' => false, 'message' => __( 'The object cache part of Easy Optimizer isn\'t loaded. Reload the page and try again.', 'easy-optimizer' ) ) );
         }
         $ok = EasyOpt_Object_Cache_Manager::flush();
         return rest_ensure_response( array(
@@ -1385,7 +1385,7 @@ class EasyOpt_Rest_Dashboard {
 
     public static function objectcache_test( $request ) {
         if ( ! class_exists( 'EasyOpt_Object_Cache_Manager' ) ) {
-            return rest_ensure_response( array( 'success' => false, 'message' => 'Object cache module unavailable.' ) );
+            return rest_ensure_response( array( 'success' => false, 'message' => __( 'The object cache part of Easy Optimizer isn\'t loaded. Reload the page and try again.', 'easy-optimizer' ) ) );
         }
         $override = array();
         foreach ( array( 'client', 'host', 'port', 'username', 'password', 'database', 'prefix', 'tls' ) as $k ) {

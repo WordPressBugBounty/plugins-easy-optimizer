@@ -325,7 +325,7 @@ class EasyOpt_Tracker {
             'too_complex'      => __( 'Too complicated to set up', 'easy-optimizer' ),
             'missing_feature'  => __( "It's missing a feature I need", 'easy-optimizer' ),
             'no_longer_needed' => __( "I no longer need it on this site", 'easy-optimizer' ),
-            'other'            => __( 'Other', 'easy-optimizer' ),
+            'other'            => _x( 'Other', 'deactivation reason', 'easy-optimizer' ),
         );
         ?>
         <div id="easyopt-deact-overlay" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:100000;">
@@ -347,7 +347,7 @@ class EasyOpt_Tracker {
                 <p style="margin:12px 0 0;display:flex;gap:10px;align-items:center;">
                     <button type="button" class="button button-primary" id="easyopt-deact-submit" disabled><?php esc_html_e( 'Submit & Deactivate', 'easy-optimizer' ); ?></button>
                     <a href="#" id="easyopt-deact-skip" style="font-size:12px;color:#50575e;text-decoration:underline;"><?php esc_html_e( 'Skip & Deactivate', 'easy-optimizer' ); ?></a>
-                    <a href="#" id="easyopt-deact-cancel" style="font-size:12px;color:#50575e;margin-left:auto;"><?php esc_html_e( 'Cancel', 'easy-optimizer' ); ?></a>
+                    <a href="#" id="easyopt-deact-cancel" style="font-size:12px;color:#50575e;margin-left:auto;"><?php esc_html_ex( 'Cancel', 'button', 'easy-optimizer' ); ?></a>
                 </p>
             </div>
         </div>

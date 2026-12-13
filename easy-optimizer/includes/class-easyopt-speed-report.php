@@ -88,12 +88,23 @@ class EasyOpt_Speed_Report {
 		if ( is_admin() && class_exists( 'EasyOpt_Speed_Column' ) ) {
 			EasyOpt_Speed_Column::init();
 		}
+		// (audit 06) Try it's cron tick.
+		if ( class_exists( 'EasyOpt_Try_It' ) ) {
+			EasyOpt_Try_It::init();
+		}
 	}
 
 	/** REST requests: the routes, and the same change hooks (the block editor saves over REST). */
 	public static function rest_init() {
 		self::init();
 		self::routes();
+		// (audit 06) Try it, and visitors' script errors.
+		if ( class_exists( 'EasyOpt_Try_It' ) ) {
+			EasyOpt_Try_It::routes();
+		}
+		if ( class_exists( 'EasyOpt_JS_Errors' ) ) {
+			EasyOpt_JS_Errors::routes();
+		}
 	}
 
 	public static function admin_init() {
@@ -224,6 +235,14 @@ class EasyOpt_Speed_Report {
 
 	/** From maintain(): at most hourly, sooner when changes are waiting. */
 	public static function maybe_sync() {
+		// (audit 06) Finish a try left running, and add learned
+		// exclusions when the owner asked for that.
+		if ( class_exists( 'EasyOpt_Try_It' ) ) {
+			EasyOpt_Try_It::advance();
+		}
+		if ( class_exists( 'EasyOpt_JS_Errors' ) ) {
+			EasyOpt_JS_Errors::maybe_auto();
+		}
 		$waiting = get_option( self::OPT_EVENTS );
 		if ( time() - (int) ( self::state()['synced_at'] ?? 0 ) < HOUR_IN_SECONDS && empty( $waiting ) ) {
 			return;
@@ -339,14 +358,14 @@ class EasyOpt_Speed_Report {
 			foreach ( $files as $f ) {
 				$p = self::plugin_name( $f );
 				/* translators: 1: plugin name, 2: version */
-				self::event( 'plugin_updated', '' !== $p['version'] ? sprintf( __( '%1$s updated to %2$s', 'easy-optimizer' ), $p['name'], $p['version'] ) : sprintf( __( '%s updated', 'easy-optimizer' ), $p['name'] ) );
+				self::event( 'plugin_updated', '' !== $p['version'] ? sprintf( /* translators: 1: plugin name, 2: version number. */ __( '%1$s updated to %2$s', 'easy-optimizer' ), $p['name'], $p['version'] ) : sprintf( /* translators: %s: plugin name. */ __( '%s updated', 'easy-optimizer' ), $p['name'] ) );
 			}
 		} elseif ( 'theme' === $type ) {
 			$slugs = isset( $extra['themes'] ) ? (array) $extra['themes'] : ( isset( $extra['theme'] ) ? array( $extra['theme'] ) : array() );
 			foreach ( $slugs as $slug ) {
 				$t = wp_get_theme( $slug );
 				/* translators: 1: theme name, 2: version */
-				self::event( 'theme_updated', sprintf( __( '%1$s (theme) updated to %2$s', 'easy-optimizer' ), $t->get( 'Name' ) ? $t->get( 'Name' ) : $slug, $t->get( 'Version' ) ) );
+				self::event( 'theme_updated', sprintf( /* translators: 1: theme name, 2: version number. */ __( '%1$s (theme) updated to %2$s', 'easy-optimizer' ), $t->get( 'Name' ) ? $t->get( 'Name' ) : $slug, $t->get( 'Version' ) ) );
 			}
 		} elseif ( 'core' === $type ) {
 			$wp_version = '';
@@ -445,7 +464,7 @@ class EasyOpt_Speed_Report {
 		}
 		if ( $other ) {
 			/* translators: %d: number of settings */
-			$parts[] = $parts ? sprintf( _n( '%d more', '%d more', $other, 'easy-optimizer' ), $other ) : sprintf( _n( '%d setting', '%d settings', $other, 'easy-optimizer' ), $other );
+			$parts[] = $parts ? sprintf( /* translators: %d: number of other settings. */ _n( '%d more', '%d more', $other, 'easy-optimizer' ), $other ) : sprintf( /* translators: %d: number of settings. */ _n( '%d setting', '%d settings', $other, 'easy-optimizer' ), $other );
 		}
 		self::event( 'eo_settings', implode( ', ', $parts ) );
 	}
@@ -530,6 +549,10 @@ class EasyOpt_Speed_Report {
 		}
 		$hit['fixes'] = class_exists( '\\EasyOpt\\Psi\\Client' ) ? \EasyOpt\Psi\Client::fixes_from_audits( $hit['audits'] ?? array() ) : array();
 		$hit['has_audits'] = ! empty( $hit['audits'] );
+		// (audit 06) Try it, and real visitors' script errors.
+		$hit['try']       = class_exists( 'EasyOpt_Try_It' ) ? EasyOpt_Try_It::for_ui() : null;
+		$hit['try_opts']  = class_exists( 'EasyOpt_Try_It' ) ? EasyOpt_Try_It::allowed() : array();
+		$hit['js_errors'] = class_exists( 'EasyOpt_JS_Errors' ) ? EasyOpt_JS_Errors::report() : null;
 		// The control plane only knows addresses; name pages by their titles.
 		$titles = array();
 		foreach ( (array) ( $hit['pages'] ?? array() ) as $p ) {
@@ -597,7 +620,7 @@ class EasyOpt_Speed_Report {
 			}
 			$mine[] = $url;
 			/* translators: %d: pages tested, out of 5 */
-			$msg = sprintf( __( 'Added. Its first test runs within a few minutes (%d of 5).', 'easy-optimizer' ), count( $mine ) + 1 );
+			$msg = sprintf( /* translators: %d: this page's number in the list of 5. */ __( 'Added. Its first test runs within a few minutes (%d of 5).', 'easy-optimizer' ), count( $mine ) + 1 );
 		}
 		$remove = (string) $req->get_param( 'remove' );
 		if ( '' !== $remove ) {
@@ -790,6 +813,48 @@ class EasyOpt_Speed_Report {
 		);
 	}
 
+	/**
+	 * (audit 06) For Try it: start one Pro test of the home page,
+	 * counted in the day's tests like Run test now.
+	 *
+	 * @return string|WP_Error The job id.
+	 */
+	public static function start_home_test() {
+		$r = self::cp( 'speed/test', array( 'url' => self::home() ) );
+		self::note_tests( $r['tests'] ?? null );
+		$id = is_array( $r['job'] ?? null ) ? (string) ( $r['job']['job'] ?? '' ) : '';
+		if ( ! $r['ok'] || '' === $id ) {
+			return new WP_Error( 'easyopt_speed_' . sanitize_key( (string) ( $r['code'] ?? 'test' ) ), (string) ( $r['message'] ?? '' ), array( 'status' => 400 ) );
+		}
+		self::report_stale();
+		return $id;
+	}
+
+	/**
+	 * (audit 06) How one test is doing: { status, result?, error? }, or null when
+	 * the control plane could not be asked. A finished one is kept as the
+	 * page's latest result, as rest_job() does.
+	 */
+	public static function poll_job( $id ) {
+		$r = self::cp( 'speed/job', array( 'jobs' => preg_replace( '/[^a-f0-9]/', '', (string) $id ) ), 10 );
+		if ( ! $r['ok'] ) {
+			return null;
+		}
+		self::note_tests( $r['tests'] ?? null );
+		$j = $r['jobs'][ $id ] ?? null;
+		self::settle( (string) $id, $j );
+		if ( is_array( $j ) && 'done' === ( $j['status'] ?? '' ) ) {
+			self::report_stale();
+		}
+		return is_array( $j ) ? $j : array( 'status' => 'unknown' );
+	}
+
+	/** (audit 06) Pro tests left today, as last heard. */
+	public static function tests_left() {
+		$t = self::pro_tests();
+		return max( 0, $t['limit'] - $t['used'] );
+	}
+
 	/** Remember a home page test the dashboard card shows as running. */
 	private static function watch_dash_job( $job ) {
 		$id = is_array( $job ) ? (string) ( $job['job'] ?? '' ) : '';
@@ -817,7 +882,7 @@ class EasyOpt_Speed_Report {
 		} elseif ( 'failed' === $st || 'unknown' === $st ) {
 			$dj['status'] = 'error';
 			/* translators: %s: why the test failed, e.g. "page didn't load" */
-			$dj['message'] = sprintf( __( 'Couldn\'t test the page: %s.', 'easy-optimizer' ), self::friendly_error( is_array( $j ) ? ( $j['error'] ?? '' ) : '' ) );
+			$dj['message'] = sprintf( /* translators: %s: why the test failed. */ __( 'Couldn\'t test the page: %s.', 'easy-optimizer' ), self::friendly_error( is_array( $j ) ? ( $j['error'] ?? '' ) : '' ) );
 		} else {
 			return;
 		}
@@ -1053,7 +1118,7 @@ class EasyOpt_Speed_Report {
 			if ( ! $endless && $left <= 0 ) {
 				$skipped++;
 				/* translators: %d: Pro speed tests a day */
-				$message = $pro ? sprintf( __( 'No tests left today. %d more tomorrow.', 'easy-optimizer' ), self::pro_tests()['limit'] ) : __( 'No tests left today. 3 more tomorrow, or 10 a day with Pro.', 'easy-optimizer' );
+				$message = $pro ? sprintf( /* translators: %d: tests a day. */ __( 'No tests left today. %d more tomorrow.', 'easy-optimizer' ), self::pro_tests()['limit'] ) : __( 'No tests left today. 3 more tomorrow, or 10 a day with Pro.', 'easy-optimizer' );
 				continue;
 			}
 			if ( $pro ) {
@@ -1231,6 +1296,7 @@ class EasyOpt_Speed_Report {
 		return '<p class="privacy-policy-tutorial">' . esc_html__( 'This applies while real-visitor tracking is on in Easy Optimizer, Speed Insights.', 'easy-optimizer' ) . '</p>'
 			. '<p><strong class="privacy-policy-tutorial">' . esc_html__( 'Suggested text:', 'easy-optimizer' ) . ' </strong>'
 			. esc_html__( 'To keep this site fast, we measure how quickly pages load for about 1 in 4 visits. A small script records loading, responsiveness and layout-stability times, the page address (without anything after the ?), and whether you use a phone or a computer, and sends them to our performance service, Easy Optimizer by FluxPress. Your country is worked out from your IP address by the service\'s network and the address is then dropped; it is not stored. No cookies or similar storage are used, nothing is collected from logged-in users, and the timings are only kept as totals: page by page for 90 days and for the whole site for 12 months.', 'easy-optimizer' )
+			. ' ' . esc_html__( 'On the same visits, if a script on the page fails, the error message, the script\'s file name and the page address are sent to this website (not to the performance service), kept as totals for 14 days, and used to keep scripts working.', 'easy-optimizer' )
 			. '</p>';
 	}
 }

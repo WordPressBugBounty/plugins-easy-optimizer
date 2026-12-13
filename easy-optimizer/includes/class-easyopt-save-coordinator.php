@@ -359,16 +359,16 @@ class EasyOpt_Save_Coordinator {
     public static function effects( $key ) {
         $out = array();
         if ( in_array( $key, self::$html_affecting, true ) ) {
-            $out[] = 'Empties the page cache (and restarts the preload when it is on).';
+            $out[] = __( 'Empties the page cache (and restarts the warm-up when it is on).', 'easy-optimizer' );
         }
         if ( in_array( $key, self::$used_css_affecting, true ) ) {
-            $out[] = 'Rebuilds the Used CSS.';
+            $out[] = __( 'Rebuilds the Used CSS.', 'easy-optimizer' );
         }
         if ( in_array( $key, self::$htaccess_affecting, true ) ) {
-            $out[] = 'Rewrites the .htaccess rules.';
+            $out[] = __( 'Rewrites the .htaccess rules.', 'easy-optimizer' );
         }
         if ( 'easyopt_cache_preload' === $key ) {
-            $out[] = 'Starts or stops the preload.';
+            $out[] = __( 'Starts or stops the warm-up.', 'easy-optimizer' );
         }
         return $out;
     }

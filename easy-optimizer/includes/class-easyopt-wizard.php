@@ -104,7 +104,7 @@ class EasyOpt_Wizard {
         $hook = add_submenu_page(
             EasyOpt_Settings::$page_slug,
             __( 'Easy Optimizer Setup', 'easy-optimizer' ),
-            __( 'Setup', 'easy-optimizer' ),
+            _x( 'Setup', 'admin page title', 'easy-optimizer' ),
             'manage_options',
             self::PAGE_SLUG,
             array( __CLASS__, 'render' )
@@ -196,10 +196,11 @@ class EasyOpt_Wizard {
         wp_enqueue_script(
             'easyopt-wizard',
             EASYOPT_URL . 'assets/wizard.js',
-            array( 'wp-element' ),
+            array( 'wp-element', 'wp-i18n' ),
             defined( 'EASYOPT_VERSION' ) ? EASYOPT_VERSION : '2.3.0',
             true
         );
+        wp_set_script_translations( 'easyopt-wizard', 'easy-optimizer' );
         wp_enqueue_style( 'easyopt-admin', EASYOPT_URL . 'assets/style.css', array(), EASYOPT_VERSION );
     }
 

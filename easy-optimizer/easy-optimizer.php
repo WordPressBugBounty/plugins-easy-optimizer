@@ -3,7 +3,7 @@
  * Plugin Name: Easy Optimizer – Speed, Cache & Core Web Vitals for PageSpeed
  * Plugin URI:  https://fluxpress.io
  * Description: Page cache, lazy load, used CSS, delay JS, font optimization, image CDN, LCP preload and more — everything you need to ace Core Web Vitals, in one plugin.
- * Version:     2.9.2
+ * Version:     2.9.3
  * Author:      FluxPress
  * Author URI:  https://fluxpress.io
  * Text Domain: easy-optimizer
@@ -24,7 +24,7 @@ if ( ! defined( 'EASYOPT_PLUGIN_FILE' ) ) {
     define( 'EASYOPT_PLUGIN_FILE', __FILE__ );
 }
 if ( ! defined( 'EASYOPT_VERSION' ) ) {
-    define( 'EASYOPT_VERSION', '2.9.2' );
+    define( 'EASYOPT_VERSION', '2.9.3' );
 }
 if ( ! defined( 'EASYOPT_CSS_LOGIC_VERSION' ) ) {
     // (2.5.0 / A2) Last plugin version in which the Used-CSS strip/keep/
@@ -948,7 +948,7 @@ final class Easy_Optimizer {
     }
 
     public function plugin_action_links( $links ) {
-        $settings_link = '<a href="' . esc_url( admin_url( 'admin.php?page=easy-optimizer' ) ) . '">' . esc_html__( 'Settings', 'easy-optimizer' ) . '</a>';
+        $settings_link = '<a href="' . esc_url( admin_url( 'admin.php?page=easy-optimizer' ) ) . '">' . esc_html_x( 'Settings', 'plugin action link', 'easy-optimizer' ) . '</a>';
         array_unshift( $links, $settings_link );
         return $links;
     }
@@ -2234,7 +2234,7 @@ add_action( 'admin_notices', function () {
             if ( $pages > 0 ) {
                 printf(
                     /* translators: %s: number of cached pages, in bold */
-                    esc_html__( '🎉 Easy Optimizer has cached %s pages on your site!', 'easy-optimizer' ),
+                    esc_html__( 'Easy Optimizer has cached %s pages on your site.', 'easy-optimizer' ),
                     '<strong>' . esc_html( number_format_i18n( $pages ) ) . '</strong>'
                 );
                 echo '<br>';
@@ -2244,10 +2244,10 @@ add_action( 'admin_notices', function () {
             <?php esc_html_e( 'It takes 30 seconds and helps other WordPress users find us.', 'easy-optimizer' ); ?>
         </p>
         <p>
-            <a href="<?php echo esc_url( $review_url ); ?>" target="_blank" rel="noopener" class="button button-primary" style="margin-right:8px;">⭐ <?php esc_html_e( 'Leave a Review', 'easy-optimizer' ); ?></a>
-            <a href="<?php echo esc_url( $later_url ); ?>" class="button" style="margin-right:8px;"><?php esc_html_e( 'Maybe Later', 'easy-optimizer' ); ?></a>
-            <a href="<?php echo esc_url( $dismiss_url ); ?>" class="button"><?php esc_html_e( 'Already Did', 'easy-optimizer' ); ?></a>
-            <a href="<?php echo esc_url( $dismiss_url ); ?>" style="margin-left:8px;text-decoration:none;color:#999;"><?php esc_html_e( 'No Thanks', 'easy-optimizer' ); ?></a>
+            <a href="<?php echo esc_url( $review_url ); ?>" target="_blank" rel="noopener" class="button button-primary" style="margin-right:8px;"><?php esc_html_e( 'Leave a review', 'easy-optimizer' ); ?></a>
+            <a href="<?php echo esc_url( $later_url ); ?>" class="button" style="margin-right:8px;"><?php esc_html_e( 'Not now', 'easy-optimizer' ); ?></a>
+            <a href="<?php echo esc_url( $dismiss_url ); ?>" class="button"><?php esc_html_e( 'I already did', 'easy-optimizer' ); ?></a>
+            <a href="<?php echo esc_url( $dismiss_url ); ?>" style="margin-left:8px;text-decoration:none;color:#999;"><?php esc_html_e( 'Don\'t ask again', 'easy-optimizer' ); ?></a>
         </p>
     </div>
     <?php
@@ -2295,12 +2295,12 @@ add_action( 'admin_notices', function () {
             // A trial running out no longer lands here at all: it stays
             // connected and the Cloud panel offers the upgrade.
             ?>
-            <strong><?php esc_html_e( 'Cloud Optimization was disconnected: this license is no longer active.', 'easy-optimizer' ); ?></strong><br>
-            <?php esc_html_e( 'Images & files now load from your own server, and the free on-server optimizer is still running. Connect an active license to switch Cloud Optimization back on.', 'easy-optimizer' ); ?>
+            <strong><?php esc_html_e( 'Easy Optimizer Pro is off: this license is no longer active.', 'easy-optimizer' ); ?></strong><br>
+            <?php esc_html_e( 'Your site now loads files from your own server, and the free features keep running. Add an active license key in Easy Optimizer → Easy Optimizer Pro to switch it back on.', 'easy-optimizer' ); ?>
         </p>
         <p>
-            <a href="<?php echo esc_url( $settings_url ); ?>" class="button button-primary" style="margin-right:8px;"><?php esc_html_e( 'Reconnect', 'easy-optimizer' ); ?></a>
-            <a href="<?php echo esc_url( $dismiss_url ); ?>" class="button"><?php esc_html_e( 'Dismiss', 'easy-optimizer' ); ?></a>
+            <a href="<?php echo esc_url( $settings_url ); ?>" class="button button-primary" style="margin-right:8px;"><?php esc_html_ex( 'Reconnect', 'notice button', 'easy-optimizer' ); ?></a>
+            <a href="<?php echo esc_url( $dismiss_url ); ?>" class="button"><?php esc_html_ex( 'Dismiss', 'notice button', 'easy-optimizer' ); ?></a>
         </p>
     </div>
     <?php

@@ -426,7 +426,7 @@ class EasyOpt_Object_Cache {
             $auth = '' !== $cfg['username'] ? array( $cfg['username'], $cfg['password'] ) : $cfg['password'];
             if ( false === $this->redis->auth( $auth ) ) {
                 $le = method_exists( $this->redis, 'getLastError' ) ? trim( (string) $this->redis->getLastError(), " \0\t\r\n" ) : '';
-                throw new \Exception( '' !== $le ? $le : 'WRONGPASS invalid username-password pair' );
+                throw new \Exception( '' !== $le ? $le : 'Redis rejected the password (WRONGPASS invalid username-password pair)' );
             }
         }
         if ( 0 !== $cfg['database'] ) {
