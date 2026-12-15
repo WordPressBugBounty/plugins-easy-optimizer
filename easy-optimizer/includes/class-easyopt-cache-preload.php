@@ -3006,7 +3006,7 @@ class EasyOpt_Cache_Preload {
             if ( 0 !== (int) get_option( 'easyopt_skip_live_buffer', 0 ) ) {
                 delete_option( 'easyopt_skip_live_buffer' );
                 if ( class_exists( 'EasyOpt_Debug_Log' ) ) {
-                    EasyOpt_Debug_Log::error( 'buffer', 'Live buffer verified healthy again — skip-live-buffer flag cleared; on-visit optimization and caching re-enabled.' );
+                    EasyOpt_Debug_Log::info( 'buffer', 'Live buffer verified healthy again — skip-live-buffer flag cleared; on-visit optimization and caching re-enabled.' );
                 }
             }
             return;
@@ -3037,7 +3037,7 @@ class EasyOpt_Cache_Preload {
         $threshold = max( 2, (int) apply_filters( 'easyopt_live_buffer_blank_threshold', 3 ) );
         if ( $streak < $threshold ) {
             if ( class_exists( 'EasyOpt_Debug_Log' ) ) {
-                EasyOpt_Debug_Log::error( 'buffer', sprintf( 'Preload loopback returned a blank body (strike %d of %d). Live buffer stays ON; the flag trips only on %d consecutive blanks within 15 minutes.', $streak, $threshold, $threshold ) );
+                EasyOpt_Debug_Log::warn( 'buffer', sprintf( 'Preload loopback returned a blank body (strike %d of %d). Live buffer stays ON; the flag trips only on %d consecutive blanks within 15 minutes.', $streak, $threshold, $threshold ) );
             }
             return;
         }

@@ -347,7 +347,7 @@ class EasyOpt_Tracker {
                 <p style="margin:12px 0 0;display:flex;gap:10px;align-items:center;">
                     <button type="button" class="button button-primary" id="easyopt-deact-submit" disabled><?php esc_html_e( 'Submit & Deactivate', 'easy-optimizer' ); ?></button>
                     <a href="#" id="easyopt-deact-skip" style="font-size:12px;color:#50575e;text-decoration:underline;"><?php esc_html_e( 'Skip & Deactivate', 'easy-optimizer' ); ?></a>
-                    <a href="#" id="easyopt-deact-cancel" style="font-size:12px;color:#50575e;margin-left:auto;"><?php esc_html_ex( 'Cancel', 'button', 'easy-optimizer' ); ?></a>
+                    <a href="#" id="easyopt-deact-cancel" style="font-size:12px;color:#50575e;margin-left:auto;"><?php echo esc_html_x( 'Cancel', 'button', 'easy-optimizer' ); ?></a>
                 </p>
             </div>
         </div>

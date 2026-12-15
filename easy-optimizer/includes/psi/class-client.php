@@ -279,8 +279,8 @@ final class Client {
     public static function on_job_finished( array $job ) {
         // (2.9.0) A new score reaches the Cloud service now, not at the next
         // admin visit, so the trial mail can quote it.
-        if ( class_exists( 'EasyOpt_CDN_Cloud' ) && EasyOpt_CDN_Cloud::is_connected() && 'error' !== (string) ( $job['status'] ?? '' ) ) {
-            EasyOpt_CDN_Cloud::usage( true );
+        if ( class_exists( '\EasyOpt_CDN_Cloud' ) && \EasyOpt_CDN_Cloud::is_connected() && 'error' !== (string) ( $job['status'] ?? '' ) ) {
+            \EasyOpt_CDN_Cloud::usage( true );
         }
         if ( empty( $job['first_after'] ) ) {
             return;

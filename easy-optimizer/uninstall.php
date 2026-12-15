@@ -261,6 +261,8 @@ if ( is_multisite() && isset( $wpdb->sitemeta ) ) {
 delete_option( 'easyopt_tracking_optin' );
 delete_option( 'easyopt_cache_expire_iv' );
 wp_clear_scheduled_hook( 'easyopt_cache_expire' );
+wp_clear_scheduled_hook( 'easyopt_cloud_maintain' );    // (2.9.4)
+wp_clear_scheduled_hook( 'easyopt_db_snapshot_prune' ); // (2.9.4)
 delete_option( 'easyopt_tracking_asked_at' );
 delete_option( 'easyopt_tracked_version' );
 $ts = wp_next_scheduled( 'easyopt_weekly_tracking' );

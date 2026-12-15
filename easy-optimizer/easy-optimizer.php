@@ -3,7 +3,7 @@
  * Plugin Name: Easy Optimizer – Speed, Cache & Core Web Vitals for PageSpeed
  * Plugin URI:  https://fluxpress.io
  * Description: Page cache, lazy load, used CSS, delay JS, font optimization, image CDN, LCP preload and more — everything you need to ace Core Web Vitals, in one plugin.
- * Version:     2.9.3
+ * Version:     2.9.4
  * Author:      FluxPress
  * Author URI:  https://fluxpress.io
  * Text Domain: easy-optimizer
@@ -24,7 +24,7 @@ if ( ! defined( 'EASYOPT_PLUGIN_FILE' ) ) {
     define( 'EASYOPT_PLUGIN_FILE', __FILE__ );
 }
 if ( ! defined( 'EASYOPT_VERSION' ) ) {
-    define( 'EASYOPT_VERSION', '2.9.3' );
+    define( 'EASYOPT_VERSION', '2.9.4' );
 }
 if ( ! defined( 'EASYOPT_CSS_LOGIC_VERSION' ) ) {
     // (2.5.0 / A2) Last plugin version in which the Used-CSS strip/keep/
@@ -2171,6 +2171,9 @@ register_deactivation_hook( EASYOPT_PLUGIN_FILE, function () {
     wp_clear_scheduled_hook( 'easyopt_speed_daily' );
     wp_clear_scheduled_hook( 'easyopt_speed_flush' );
     wp_clear_scheduled_hook( 'easyopt_speed_post_test' );
+    // (2.9.4) Both re-add themselves on the next request after reactivation.
+    wp_clear_scheduled_hook( 'easyopt_cloud_maintain' );
+    wp_clear_scheduled_hook( 'easyopt_db_snapshot_prune' );
 } );
 
 
@@ -2299,8 +2302,8 @@ add_action( 'admin_notices', function () {
             <?php esc_html_e( 'Your site now loads files from your own server, and the free features keep running. Add an active license key in Easy Optimizer → Easy Optimizer Pro to switch it back on.', 'easy-optimizer' ); ?>
         </p>
         <p>
-            <a href="<?php echo esc_url( $settings_url ); ?>" class="button button-primary" style="margin-right:8px;"><?php esc_html_ex( 'Reconnect', 'notice button', 'easy-optimizer' ); ?></a>
-            <a href="<?php echo esc_url( $dismiss_url ); ?>" class="button"><?php esc_html_ex( 'Dismiss', 'notice button', 'easy-optimizer' ); ?></a>
+            <a href="<?php echo esc_url( $settings_url ); ?>" class="button button-primary" style="margin-right:8px;"><?php echo esc_html_x( 'Reconnect', 'notice button', 'easy-optimizer' ); ?></a>
+            <a href="<?php echo esc_url( $dismiss_url ); ?>" class="button"><?php echo esc_html_x( 'Dismiss', 'notice button', 'easy-optimizer' ); ?></a>
         </p>
     </div>
     <?php
@@ -2345,7 +2348,9 @@ add_action( 'admin_notices', function () {
     if ( 1 === (int) get_option( 'easyopt_system_cron_ack', 0 ) ) {
         return;
     }
-    if ( ( time() - (int) get_option( 'easyopt_last_cron_seen', 0 ) ) < 15 * MINUTE_IN_SECONDS ) {
+    // (2.9.4) Two hours, not 15 minutes: many hosts run the system cron every
+    // 15-60 minutes, and the warning showed on those working setups.
+    if ( ( time() - (int) get_option( 'easyopt_last_cron_seen', 0 ) ) < 2 * HOUR_IN_SECONDS ) {
         return;
     }
     // Per-user, per-version dismiss.

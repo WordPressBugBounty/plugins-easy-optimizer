@@ -14,7 +14,9 @@
  * not defined" or "….slick is not a function", else the failing file. One
  * click adds it; Undo takes it out. With "Add exclusions for me" on, a
  * suggestion seen AUTO_N times on AUTO_PAGES pages is added at the hourly
- * sync and the site's admin gets an email.
+ * sync and the site's admin gets an email; (2.9.4) unattended, only jQuery
+ * or a file of this site's own that exists on disk, since reports can be
+ * made up. A keyword that would match nearly every script is never offered.
  *
  * @package EasyOptimizer
  */
@@ -43,6 +45,15 @@ class EasyOpt_JS_Errors {
 
 	/** Names too common to be a script's own: never offered as an exclusion. */
 	const STOP = array( 'undefined', 'null', 'window', 'document', 'this', 'self', 'event', 'require', 'module', 'exports', 'define', 'process', 'global', 'globalthis', 'object', 'function', 'array', 'string', 'promise' );
+
+	/**
+	 * (2.9.4) What nearly every <script> tag holds. Delay JavaScript matches an
+	 * exclusion anywhere in the tag, inline code included, so a keyword found
+	 * in here (content, plugins, script…) would switch Delay off for the whole
+	 * site. Reports come from visitors' browsers and can be made up, so such a
+	 * keyword is never suggested. The site's own host is checked as well.
+	 */
+	const BROAD = '<script type="text/javascript" src="https://www./wp-content/plugins/themes/uploads/cache/assets/static/dist/build/vendor/wp-includes/js/" id="-js-extra-after-before-translations" async defer module nomodule crossorigin="anonymous" integrity nonce data-cfasync="false" charset="utf-8" var let const function return window document location ?ver=';
 
 	/* ─────────────────────────────────────────────
 	 *  Front end
@@ -238,8 +249,9 @@ class EasyOpt_JS_Errors {
 	/**
 	 * The Delay JavaScript change most likely to fix one kind of error.
 	 *
-	 * @return array{kind:string,kw:string}|null kind 'jquery' (Delay's jQuery
-	 *         exclusion) or 'exclude' (a line for its Exclude list).
+	 * @return array{kind:string,kw:string,from:string}|null kind 'jquery'
+	 *         (Delay's jQuery exclusion) or 'exclude' (a line for its Exclude
+	 *         list); from 'name' (the missing name) or 'file' (the failing file).
 	 */
 	public static function suggest( array $row ) {
 		$m = (string) $row['m'];
@@ -251,20 +263,44 @@ class EasyOpt_JS_Errors {
 			$name = $x[1];
 		}
 		if ( in_array( $name, array( 'jQuery', '$', 'jquery' ), true ) ) {
-			return (int) EasyOpt_Config::get( 'delay_js_exclude_jquery', 0 ) ? null : array( 'kind' => 'jquery', 'kw' => 'jquery' );
+			return (int) EasyOpt_Config::get( 'delay_js_exclude_jquery', 0 ) ? null : array( 'kind' => 'jquery', 'kw' => 'jquery', 'from' => 'name' );
 		}
-		$kw = '';
-		if ( strlen( $name ) >= 3 && ! in_array( strtolower( $name ), self::STOP, true ) ) {
-			$kw = strtolower( $name );
+		$kw   = '';
+		$from = '';
+		if ( strlen( $name ) >= 3 && ! in_array( strtolower( $name ), self::STOP, true ) && ! self::too_broad( strtolower( $name ) ) ) {
+			$kw   = strtolower( $name );
+			$from = 'name';
 		} elseif ( '' !== (string) $row['f'] && 'inline' !== $row['f'] && false === strpos( (string) $row['f'], '/cache/easyopt/' ) ) {
 			$base = strtolower( basename( (string) $row['f'] ) );
 			$kw   = preg_replace( '/(\.min)?\.m?js$/', '', $base );
-			$kw   = strlen( $kw ) >= 3 ? $base : '';
+			$kw   = strlen( $kw ) >= 3 && ! self::too_broad( $base ) ? $base : '';
+			$from = 'file';
 		}
 		if ( '' === $kw || self::excluded( $kw ) ) {
 			return null;
 		}
-		return array( 'kind' => 'exclude', 'kw' => $kw );
+		return array( 'kind' => 'exclude', 'kw' => $kw, 'from' => $from );
+	}
+
+	/** (2.9.4) A keyword that would match almost every script on the site. */
+	private static function too_broad( $kw ) {
+		$host = strtolower( (string) wp_parse_url( home_url(), PHP_URL_HOST ) );
+		return false !== strpos( self::BROAD . ' ' . $host, $kw );
+	}
+
+	/**
+	 * (2.9.4) The failing file is one of this site's own and exists on disk.
+	 * The hourly sync adds a file on its own only then: a report can name any
+	 * file, but it can't put one on the server.
+	 */
+	private static function own_file( $f ) {
+		$f = (string) $f;
+		if ( '' === $f || '/' !== $f[0] || false !== strpos( $f, '..' ) || false !== strpos( $f, ':' ) || ! preg_match( '/\.m?js$/i', $f ) ) {
+			return false;
+		}
+		$base = (string) wp_parse_url( site_url( '/' ), PHP_URL_PATH );
+		$rel  = ( '' !== $base && '/' !== $base && 0 === strpos( $f, $base ) ) ? substr( $f, strlen( $base ) ) : ltrim( $f, '/' );
+		return is_file( ABSPATH . $rel );
 	}
 
 	/** Already in Delay JavaScript's Exclude list. */
@@ -325,7 +361,12 @@ class EasyOpt_JS_Errors {
 				continue;
 			}
 			$sug = self::suggest( $row );
-			if ( $sug && true === self::apply( $key, true ) ) {
+			// (2.9.4) Unattended, only jQuery or one of this site's own files.
+			// A missing name stays a one-click suggestion: an admin reads it first.
+			if ( ! $sug || ( 'jquery' !== $sug['kind'] && ! ( 'file' === $sug['from'] && self::own_file( $row['f'] ) ) ) ) {
+				continue;
+			}
+			if ( true === self::apply( $key, true ) ) {
 				$added[] = 'jquery' === $sug['kind'] ? __( 'jQuery and WordPress core scripts', 'easy-optimizer' ) : $sug['kw'];
 			}
 		}
@@ -352,7 +393,10 @@ class EasyOpt_JS_Errors {
 	/** Has a kind of error first been seen after $since (for Try it's day of watching)? */
 	public static function new_since( $since ) {
 		foreach ( self::all() as $row ) {
-			if ( (int) $row['first'] > (int) $since && (int) $row['n'] >= self::MIN_N && empty( $row['gone'] ) ) {
+			// (2.9.4) On two pages at least, as for adding an exclusion, so a
+			// couple of made-up reports can't put a kept setting back.
+			if ( (int) $row['first'] > (int) $since && (int) $row['n'] >= self::MIN_N
+				&& count( (array) $row['pages'] ) >= self::AUTO_PAGES && empty( $row['gone'] ) ) {
 				return true;
 			}
 		}

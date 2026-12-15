@@ -5,7 +5,7 @@ Tags: speed, cache, core web vitals, pagespeed, lazy load
 Requires at least: 6.4
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 2.9.3
+Stable tag: 2.9.4
 License: GNU General Public License v2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -258,6 +258,13 @@ Usage analytics are sent only if "Help improve Easy Optimizer" stays ticked in t
 
 == Changelog ==
 
+= 2.9.4 =
+* Fixed: a critical error under the Plugins list, and wp-admin stopping after its header on sites whose Pro licence was revoked (2.9.3).
+* Fixed: a "critical error" email after every finished speed test (since 2.9.2).
+* Security: made-up visitor error reports can no longer add Delay JavaScript exclusions or undo a Try it.
+* Fixed: the WP-Cron warning no longer shows when a system cron runs every 15 to 60 minutes.
+* Fixed: two background jobs are removed on deactivation, and a page check that recovered is no longer counted as an error in usage data.
+
 = 2.9.3 =
 * New: Try it (Pro): switch on a Speed Insights tip, test before and after, and keep it only if the phone score goes up.
 * New: visitor script errors (Pro): pages with Delay JavaScript report errors to your own site, with a one-click exclusion to fix each.
@@ -420,6 +427,9 @@ Usage analytics are sent only if "Help improve Easy Optimizer" stays ticked in t
 Full release notes for 2.7.5 and older are in the [2.7.5 readme](https://plugins.svn.wordpress.org/easy-optimizer/tags/2.7.5/readme.txt).
 
 == Upgrade Notice ==
+
+= 2.9.4 =
+Fixes the critical error under the Plugins list (2.9.3) and the error email after a speed test (2.9.2). Please update.
 
 = 2.9.3 =
 New in Easy Optimizer Pro: Try it on Speed Insights tips, and Delay JavaScript exclusions learned from visitors' script errors. Connecting Pro no longer switches on Delay JavaScript or LCP preload.
